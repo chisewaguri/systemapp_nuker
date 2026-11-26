@@ -183,10 +183,18 @@ rm -f "$FAILED_RESTORES" "$FAILED_UNINSTALLS" "$APPLIED"
 RAW_SNAPSHOT="$RAW_LIST.old.new.$$"
 cp -f "$RAW_LIST" "$RAW_SNAPSHOT" || { rm -f "$RAW_SNAPSHOT"; exit 1; }
 mv -f "$RAW_SNAPSHOT" "$RAW_LIST.old" || { rm -f "$RAW_SNAPSHOT"; exit 1; }
+rm -f "$PERSIST_DIR/reboot_required"
 
 for list in "$REMOVE_LIST" "$RAW_LIST"; do
     cp -f "$list.old" "$list.boot.new" && mv -f "$list.boot.new" "$list.boot" || exit 1
     cp -f "$list.old" "$list.last.new" && mv -f "$list.last.new" "$list.last" || exit 1
 done
+if [ -f "$PERSIST_DIR/config.sh" ]; then
+    cp -f "$PERSIST_DIR/config.sh" "$PERSIST_DIR/config.sh.boot.new.$$" &&
+        mv -f "$PERSIST_DIR/config.sh.boot.new.$$" "$PERSIST_DIR/config.sh.boot" || {
+        rm -f "$PERSIST_DIR/config.sh.boot.new.$$"
+        exit 1
+    }
+fi
 
 # EOF

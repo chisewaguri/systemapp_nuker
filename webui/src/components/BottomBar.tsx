@@ -61,6 +61,7 @@ export default function BottomBar({ activeTab, onTabChange }: BottomBarProps) {
         return (
           <button
             key={tab.key}
+            aria-current={active ? 'page' : undefined}
             onClick={() => {
               if (activeTab === tab.key) return
               if (document.startViewTransition) {
@@ -89,7 +90,7 @@ export default function BottomBar({ activeTab, onTabChange }: BottomBarProps) {
               `}
             />
             <Icon className="relative" style={{ height: '32px', width: '24px' }} />
-            <span className="text-xs leading-none relative">
+            <span className="text-xs font-medium leading-none relative">
               {t(tab.labelKey)}
             </span>
           </button>

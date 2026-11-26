@@ -4,10 +4,21 @@ import { configItem, type ConfigItem } from '../data/config'
 import { isDev } from './utils'
 
 export type { ConfigItem }
+export type NukeMode = 'whiteout_only' | 'whiteout_uninstall' | 'uninstall_only'
+
+function extractNukeMode(items: ConfigItem[]): NukeMode | null {
+    const value = items.find(item => item.key === 'nuke_mode')?.value
+    return value === 'whiteout_only' || value === 'whiteout_uninstall' || value === 'uninstall_only' ? value : null
+}
 
 export default class Config {
+    static #cachedNukeMode: NukeMode | null = null
     readonly #configPath = `${PERSIST_DIR}/config.sh`
     #config: ConfigItem[] = []
+
+    static get cachedNukeMode(): NukeMode | null {
+        return this.#cachedNukeMode
+    }
 
     async read() {
         if (isDev()) {
@@ -15,6 +26,7 @@ export default class Config {
                 ...item,
                 ...(item.key === 'mounting_mode' ? { value: 2 } : {}),
             }))
+            Config.#cachedNukeMode = extractNukeMode(this.#config)
             return
         }
 
@@ -39,17 +51,22 @@ export default class Config {
             if (value === undefined || typeof value !== typeof item.value) {
                 throw new Error(`Invalid config key: ${item.key}`)
             }
-            if (item.options && (typeof value === 'boolean' || !item.options.includes(value))) {
+            if (item.options && !item.options.includes(value)) {
                 throw new Error(`Invalid config option: ${item.key}`)
             }
             return { ...item, value }
         })
+        Config.#cachedNukeMode = extractNukeMode(this.#config)
     }
 
     async write() {
-        if (isDev()) return
+        if (isDev()) {
+            Config.#cachedNukeMode = extractNukeMode(this.#config)
+            return
+        }
         const lines = this.#config.map(item => `${item.key}=${item.value}`)
         await File.write(this.#configPath, lines.join('\n'))
+        Config.#cachedNukeMode = extractNukeMode(this.#config)
     }
 
     get config() {
