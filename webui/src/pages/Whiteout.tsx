@@ -12,6 +12,7 @@ import { Cli } from '../lib/Cli'
 import { useHistory } from '../hooks/useHistory'
 import { runMutation } from '../lib/mutationLock'
 import LoadError from '../components/LoadError'
+import { usePageState } from '../hooks/usePageState'
 
 export default function WhiteoutPage() {
   const { t } = useTranslation()
@@ -20,7 +21,7 @@ export default function WhiteoutPage() {
   const [whiteouts, setWhiteouts] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = usePageState('whiteout:query', '')
   const [editMode, setEditMode] = useState(false)
   const [allSelected, setAllSelected] = useState(false)
   const [fileSelectorOpen, setFileSelectorOpen] = useState(false)
