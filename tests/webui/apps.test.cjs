@@ -217,3 +217,57 @@ test('late-load detection distinguishes normal boot from a failed query', async 
     else assert.equal(await Cli.isLateLoaded(), expected)
   }
 })
+test('nuke keeps its last output on disk and still reports stderr', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'san-nuke-log-')).replace(/\\/g, '/')
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const persist = `${dir}/persist`
+  const run = async (exitCode, persistDir = persist) => {
+    const shown = []
+    const { Cli } = load('src/lib/Cli.ts', {
+      'kernelsu-alt': { exec: async script => {
+        const stub = `busybox() { shift 3; echo applied; echo broke >&2; return ${exitCode}; }\n`
+        const result = spawnSync(shell, ['-c', stub + script], { encoding: 'utf8' })
+        return { errno: result.status, stdout: result.stdout, stderr: result.stderr }
+      } },
+      './File': {}, './shell': load('src/lib/shell.ts', {}), i18next: { t: (key, args) => args?.stderr ?? key },
+      '../constant': { PERSIST_DIR: persistDir, MOD_DIR: '/mod' },
+    })
+    const ok = await Cli.nuke((message, success) => shown.push([message, success]))
+    return { ok, shown }
+  }
+  fs.mkdirSync(persist)
+  const failed = await run(3)
+  assert.equal(failed.ok, false)
+  assert.deepEqual(failed.shown, [['broke\n', false]])
+  assert.equal(fs.readFileSync(`${persist}/last-nuke.log`, 'utf8'), 'applied\nbroke\n')
+  assert.deepEqual(fs.readdirSync(persist), ['last-nuke.log'])
+  assert.equal((await run(0)).ok, true)
+  assert.equal(fs.readFileSync(`${persist}/last-nuke.log`, 'utf8'), 'applied\nbroke\n')
+  assert.equal((await run(0, `${dir}/missing`)).ok, true)
+})
+test('overlapping nukes keep their own output', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'san-nuke-race-')).replace(/\\/g, '/')
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const { spawn } = require('node:child_process')
+  const run = (name, delay) => {
+    const marker = name === 'slow' ? 'Uninstall only mode' : name
+    const { Cli } = load('src/lib/Cli.ts', {
+      'kernelsu-alt': { exec: script => new Promise(resolve => {
+        const stub = `busybox() { sleep ${delay}; echo '${marker}'; echo ${name}-err >&2; }\n`
+        const child = spawn(shell, ['-c', stub + script])
+        let stdout = '', stderr = ''
+        child.stdout.on('data', data => { stdout += data })
+        child.stderr.on('data', data => { stderr += data })
+        child.on('close', errno => resolve({ errno, stdout, stderr }))
+      }) },
+      './File': {}, './shell': load('src/lib/shell.ts', {}), i18next: { t: key => key },
+      '../constant': { PERSIST_DIR: dir, MOD_DIR: '/mod' },
+    })
+    let out
+    return Cli.nuke(message => { out = message }).then(() => out)
+  }
+  const [slow] = await Promise.all([run('slow', 0.6), run('fast', 0.1)])
+  assert.equal(slow, 'nuke.success_no_reboot')
+  assert.match(fs.readFileSync(`${dir}/last-nuke.log`, 'utf8'), /^Uninstall only mode\nslow-err\n$/)
+  assert.deepEqual(fs.readdirSync(dir), ['last-nuke.log'])
+})
