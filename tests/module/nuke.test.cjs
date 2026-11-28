@@ -19,6 +19,25 @@ test('raw whiteouts reject data paths before filesystem operations and preserve 
     if (!rejected) assert.ok(result.stdout.includes('/fixture' + (input.startsWith('/system/') ? input : '/system' + input)))
   }
 })
+test('raw whiteouts skip partition roots, including oem partitions', () => {
+  const source = fs.readFileSync(path.join(root, '../module/nuke.sh'), 'utf8')
+  const targets = source.match(/targets="[\s\S]*?"/)[0]
+  const fn = source.match(/whiteout_create\(\) \{[\s\S]*?\n\}/)[0]
+  // android's mksh echo expands backslashes, so emulate it to keep paths honest
+  const stubs = "\nMODULE_UPDATE_DIR=/fixture\necho() { printf '%b\\n' \"$*\"; }\nmkdir() { printf 'touched\\n'; }\nchmod() { :; }\nrm() { :; }\nbusybox() { :; }\n"
+  for (const [input, rejected] of [
+    ['/', true], ['/system', true], ['/system/', true], ['//system//', true], ['/vendor', true], ['/system/product/', true],
+    ['/mi_ext', true], ['/system/my_product', true], ['/odm', true],
+    ['/my_product/app/Foo', false], ['/vendor/app', false], ['/system/app/Foo', false], ['/system/etc/a\\tb.xml', false],
+  ]) {
+    const result = spawnSync(shell, ['-c', `IFS='\n'\n${targets}\n${fn}${stubs}whiteout_create '${input}'; printf 'target=%s\\n' "$target"`], { encoding: 'utf8' })
+    if (result.error) throw result.error
+    assert.equal(result.status, 0, input)
+    assert.equal(result.stdout.includes('touched'), !rejected, input)
+    assert.equal(result.stderr.includes('partition root'), rejected, input)
+    if (!rejected) assert.ok(result.stdout.includes(`target=/fixture${input.startsWith('/system/') ? input : '/system' + input}\n`), input)
+  }
+})
 test('list lines split into package, system apk path and label', () => {
   const source = fs.readFileSync(path.join(root, '../module/nuke.sh'), 'utf8')
   const fns = ['is_apk_path', 'parse_list_line'].map(name => source.match(new RegExp(`${name}\\(\\) \\{[\\s\\S]*?\\n\\}`))[0]).join('\n')
@@ -59,6 +78,8 @@ test(`a webui nuke applies ${mode} without crossing mode boundaries`, t => {
   fs.writeFileSync(`${dir}/data/adb/modules/system_app_nuker/nuke.sh`, '')
   fs.writeFileSync(`${persist}/config.sh`, `nuke_mode=${mode}\n`)
   fs.writeFileSync(`${persist}/nuke_list.txt`, 'com.a  App A\ncom.ov  Overlay')
+  // older webuis could save a partition root, a rebuild must skip it and continue
+  fs.writeFileSync(`${persist}/raw_whiteouts.txt`, '/system/vendor\n/system/etc/hidden.xml\n')
   fs.writeFileSync(`${dir}/bin/pm`, `#!/bin/sh
 case "$1 $2" in
   "list packages") case "$*" in *factory-only*) ;; *-s*) printf 'package:com.a\\npackage:com.ov\\n' ;; *) if [ ! -f "${dir}/uninstalled" ] || ! grep -qx "$3" "${dir}/uninstalled"; then echo "package:$3"; fi ;; esac ;;
@@ -76,6 +97,8 @@ esac
   if (result.error) throw result.error
   assert.equal(result.status, 0, result.stderr)
   const update = `${dir}/data/adb/modules_update/system_app_nuker`
+  assert.ok(fs.statSync(`${update}/system/etc/hidden.xml`).isFile())
+  assert.ok(!fs.existsSync(`${update}/system/vendor`) && !fs.existsSync(`${update}/vendor`))
   if (mode !== 'uninstall_only') {
     assert.ok(fs.statSync(`${update}/system/app/A`).isFile())
     assert.ok(fs.statSync(`${update}/system/product/overlay/Ov.apk`).isFile())

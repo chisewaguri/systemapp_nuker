@@ -65,6 +65,15 @@ whiteout_create() {
             ;;
     esac
     echo "$path" | grep -q "^/system/" || path="/system$1"
+    path=$(printf '%s\n' "$path" | sed 's|//*|/|g; s|/$||')
+    # a whiteout on a partition root hides the whole partition. older webuis
+    # could save one, so skip it instead of failing the rebuild.
+    for part in "" system vendor product system_ext $targets; do
+        if [ "$path" = "/system${part:+/$part}" ]; then
+            echo "skipping whiteout on a partition root: $1" >&2
+            return 0
+        fi
+    done
     target="$MODULE_UPDATE_DIR$path"
     mkdir -p "${target%/*}" || return 1
     chmod 755 "${target%/*}" || return 1
