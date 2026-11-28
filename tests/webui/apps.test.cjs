@@ -36,22 +36,24 @@ async function applyPage(page, apps, selected) {
   const source = fs.readFileSync(path.join(root, `src/pages/${page}.tsx`), 'utf8')
   const handler = page === 'Home' ? 'applyNuke' : 'handleFabClick'
   const body = source.split(`const ${handler} = useCallback(async () => {`)[1]
-    .split('}, [appListManager, showSnackBar, t])')[0]
-  const run = new Function('appListManager', 'appListRef', 'runMutation', 'showSnackBar', 't', 'setApps', 'Cli', 'setLoadFailed', 'saveIcons', 'whiteoutManager',
+    .split('}, [appListManager, selected, setSelected, showSnackBar, t])')[0]
+  const run = new Function('appListManager', 'selected', 'setSelected', 'runMutation', 'showSnackBar', 't', 'setApps', 'Cli', 'setLoadFailed', 'saveIcons', 'whiteoutManager',
     `return (async () => {${body}})()`)
-  await run(apps, { current: { getSelectedPackages: () => selected } }, async task => { await task(); return true },
+  let selection = new Set(selected)
+  await run(apps, selection, update => { selection = update(selection) }, async task => { await task(); return true },
     () => {}, key => key, () => {}, { nuke: async () => true }, () => {}, async () => {}, { refresh: async () => {} })
+  return [...selection]
 }
 
 test('Home can remove an app that is pending restoration', async () => {
   const apps = await appsFixture()
-  await applyPage('Home', apps, ['com.restore'])
+  assert.deepEqual(await applyPage('Home', apps, ['com.restore']), [])
   assert.ok(apps.nukedAppList.some(app => app.packageName === 'com.restore'))
 })
 
 test('Restore can restore an app that is pending removal', async () => {
   const apps = await appsFixture()
-  await applyPage('Restore', apps, ['com.pending'])
+  assert.deepEqual(await applyPage('Restore', apps, ['com.pending']), [])
   assert.ok(apps.systemAppList.some(app => app.packageName === 'com.pending'))
 })
 
@@ -125,9 +127,6 @@ test('app list filter matches apps by uad-ng removal level and unlisted apps by 
     react: {
       useState: init => [typeof init === 'function' ? init() : init, () => {}],
       useCallback: fn => fn,
-      useImperativeHandle: () => {},
-      forwardRef: fn => props => fn(props, null),
-      useEffect: () => {},
     },
     'react/jsx-runtime': {
       jsx: (type, props) => { if (props && props.items) rendered = props.items; return null },
@@ -147,7 +146,7 @@ test('app list filter matches apps by uad-ng removal level and unlisted apps by 
   const apps = ['com.ok', 'com.risky', 'com.unlisted'].map(packageName => ({ packageName, appLabel: packageName, pending: false, nuked: false }))
   const visible = selectedCategories => {
     rendered = undefined
-    AppList({ apps, searchQuery: '', selectedCategories, emptyMessage: '' })
+    AppList({ apps, selected: new Set(), onToggle: () => {}, searchQuery: '', selectedCategories, emptyMessage: '' })
     return rendered.filter(item => !item.hidden).map(item => item.key)
   }
   assert.deepEqual(visible([]), ['com.ok', 'com.risky', 'com.unlisted'])
@@ -270,4 +269,17 @@ test('overlapping nukes keep their own output', async t => {
   assert.equal(slow, 'nuke.success_no_reboot')
   assert.match(fs.readFileSync(`${dir}/last-nuke.log`, 'utf8'), /^Uninstall only mode\nslow-err\n$/)
   assert.deepEqual(fs.readdirSync(dir), ['last-nuke.log'])
+})
+test('page view state survives a remount, including writes after unmount', () => {
+  const react = { useCallback: fn => fn, useState: init => [init(), () => {}] }
+  const { usePageState } = load('src/hooks/usePageState.ts', { react })
+  const [, setQuery] = usePageState('home:query', '')
+  setQuery('camera')
+  setQuery(prev => prev + ' app')
+  assert.equal(usePageState('home:query', '')[0], 'camera app')
+  assert.equal(usePageState('restore:query', '')[0], '')
+  // an apply that finishes after its page unmounted still clears the saved selection
+  const [, setSelected] = usePageState('restore:selection', new Set(['com.a', 'com.b']))
+  setSelected(prev => new Set([...prev].filter(pkg => pkg !== 'com.a')))
+  assert.deepEqual([...usePageState('restore:selection', new Set())[0]], ['com.b'])
 })

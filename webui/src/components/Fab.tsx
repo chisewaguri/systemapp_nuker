@@ -4,12 +4,14 @@ interface FabProps {
   onClick: () => void
   icon: string
   label: string
+  // shown next to the icon, such as how many apps are selected, including ones hidden by search
+  count?: number
   variant?: 'primary' | 'secondary' | 'tertiary'
   open?: boolean
   onVisibilityChange?: (visible: boolean) => void
 }
 
-export default function Fab({ onClick, icon, label, variant, open = true, onVisibilityChange }: FabProps) {
+export default function Fab({ onClick, icon, label, count, variant, open = true, onVisibilityChange }: FabProps) {
   const [scrollVisible, setScrollVisible] = useState(true)
   const lastScrollTop = useRef(0)
   const ticking = useRef(false)
@@ -58,7 +60,7 @@ export default function Fab({ onClick, icon, label, variant, open = true, onVisi
         translate-y-0 opacity-100 scale-100
       `}
     >
-      <md-fab aria-label={label} onClick={onClick} {...(variant && { variant })}>
+      <md-fab aria-label={count ? `${label} (${count})` : label} onClick={onClick} {...(variant && { variant })} {...(count && { label: String(count) })}>
         <md-icon slot="icon">{icon}</md-icon>
       </md-fab>
     </div>

@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import Header from '../components/Header'
 import SearchBar from '../components/SearchBar'
 import { getUad, removalCounts } from '../lib/uad'
-import AppList, { type AppListHandle } from '../components/AppList'
+import AppList from '../components/AppList'
 import { type AppInfo } from '../lib/AppList'
 import { useAppList } from '../lib/AppListContext'
 import { whiteoutManager } from '../lib/Whiteout'
@@ -12,6 +12,7 @@ import SnackBar, { useSnackBar } from '../components/SnackBar'
 import Fab from '../components/Fab'
 import { runMutation } from '../lib/mutationLock'
 import LoadError from '../components/LoadError'
+import { usePageState } from '../hooks/usePageState'
 import { saveIcons } from '../lib/iconCache'
 
 export default function Home() {
@@ -22,9 +23,9 @@ export default function Home() {
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
   const [fabVisible, setFabVisible] = useState(true)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [selectedCategories, setSelectedCategories] = useState<string[]>([])
-  const appListRef = useRef<AppListHandle>(null)
+  const [searchQuery, setSearchQuery] = usePageState('home:query', '')
+  const [selectedCategories, setSelectedCategories] = usePageState<string[]>('home:filter', [])
+  const [selected, setSelected] = usePageState('home:selection', new Set<string>())
   const [risky, setRisky] = useState<AppInfo[]>([])
 
   useEffect(() => {
@@ -43,12 +44,12 @@ export default function Home() {
 
   const applyNuke = useCallback(async () => {
     const started = await runMutation(async () => {
-      const selected = appListRef.current?.getSelectedPackages() ?? []
+      const packages = [...selected]
       const currentApps = appListManager.systemAppList
       let count = 0
 
       for (const app of currentApps) {
-        const isSelected = selected.includes(app.packageName)
+        const isSelected = packages.includes(app.packageName)
 
         if (isSelected) {
           appListManager.setNuke(app.packageName, true)
@@ -64,7 +65,9 @@ export default function Home() {
         showSnackBar(t('global.write_error'), false)
         setApps(appListManager.systemAppList)
       } else {
-        await saveIcons(selected)
+        // clear here, the page may unmount before the lists refresh
+        setSelected(prev => new Set([...prev].filter(pkg => !packages.includes(pkg))))
+        await saveIcons(packages)
         // A failed nuke rolls the lists back on disk, so reload either way.
         await Cli.nuke(showSnackBar)
         await Promise.all([appListManager.refresh(), whiteoutManager.refresh()])
@@ -76,15 +79,33 @@ export default function Home() {
       }
     })
     if (!started) showSnackBar(t('global.processing'), true, 3000)
-  }, [appListManager, showSnackBar, t])
+  }, [appListManager, selected, setSelected, showSnackBar, t])
 
   const handleFabClick = useCallback(() => {
-    const selected = appListRef.current?.getSelectedPackages() ?? []
     const flagged = appListManager.systemAppList.filter(app =>
-      selected.includes(app.packageName) && ['expert', 'unsafe'].includes(getUad(app.packageName).removal))
+      selected.has(app.packageName) && ['expert', 'unsafe'].includes(getUad(app.packageName).removal))
     if (flagged.length > 0) setRisky(flagged)
     else applyNuke()
-  }, [appListManager, applyNuke])
+  }, [appListManager, applyNuke, selected])
+
+  const toggleSelected = (packageName: string) => {
+    setSelected(prev => {
+      const next = new Set(prev)
+      if (!next.delete(packageName)) next.add(packageName)
+      return next
+    })
+  }
+
+  // drop selections that left this list, such as apps that were just applied.
+  // this lives here because the list unmounts when it is empty.
+  useEffect(() => {
+    if (loading) return
+    setSelected(prev => {
+      const listed = new Set(apps.map(app => app.packageName))
+      const next = new Set([...prev].filter(pkg => listed.has(pkg)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [apps, loading, setSelected])
 
   const toggleCategory = (categoryId: string) => {
     setSelectedCategories(prev =>
@@ -121,7 +142,8 @@ export default function Home() {
         }
       />
       <AppList
-        ref={appListRef}
+        selected={selected}
+        onToggle={toggleSelected}
         apps={apps}
         searchQuery={searchQuery}
         selectedCategories={selectedCategories}
@@ -131,6 +153,7 @@ export default function Home() {
         onClick={handleFabClick}
         icon="remove_selection"
         label={t('home.apply')}
+        count={selected.size}
         variant="primary"
         onVisibilityChange={handleFabVisibilityChange}
       />

@@ -1,4 +1,4 @@
-import { useState, useCallback, useImperativeHandle, forwardRef, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AppInfo } from '../lib/AppList'
 import { getUad, removalLevels } from '../lib/uad'
@@ -11,14 +11,11 @@ const removalColor = Object.fromEntries(removalLevels.map(level => [level.id, le
 
 interface AppListProps {
   apps: AppInfo[]
+  selected: Set<string>
+  onToggle: (packageName: string) => void
   searchQuery: string
   selectedCategories: string[]
   emptyMessage: string
-}
-
-export interface AppListHandle {
-  getSelectedPackages: () => string[]
-  clearSelection: () => void
 }
 
 function AppIcon({ packageName }: { packageName: string }) {
@@ -40,20 +37,10 @@ function AppIcon({ packageName }: { packageName: string }) {
   )
 }
 
-const AppList = forwardRef<AppListHandle, AppListProps>(function AppList({ apps, searchQuery, selectedCategories, emptyMessage }, ref) {
+export default function AppList({ apps, selected, onToggle, searchQuery, selectedCategories, emptyMessage }: AppListProps) {
   const [selectedApp, setSelectedApp] = useState<AppInfo | null>(null)
-  const [selectedPackages, setSelectedPackages] = useState<Set<string>>(new Set())
   const containerRef = useIconObserver()
   const { t } = useTranslation()
-
-  useEffect(() => {
-    setSelectedPackages(new Set())
-  }, [apps])
-
-  useImperativeHandle(ref, () => ({
-    getSelectedPackages: () => Array.from(selectedPackages),
-    clearSelection: () => setSelectedPackages(new Set()),
-  }))
 
   const handleContextMenu = useCallback((app: AppInfo, e: React.MouseEvent) => {
     e.preventDefault()
@@ -63,18 +50,6 @@ const AppList = forwardRef<AppListHandle, AppListProps>(function AppList({ apps,
   const handleDialogClose = useCallback(() => {
     setSelectedApp(null)
   }, [])
-
-  const togglePackage = (packageName: string) => {
-    setSelectedPackages(prev => {
-      const next = new Set(prev)
-      if (next.has(packageName)) {
-        next.delete(packageName)
-      } else {
-        next.add(packageName)
-      }
-      return next
-    })
-  }
 
   const listItems: SegmentedListItem[] = apps.map(app => {
     const matchesSearch =
@@ -113,8 +88,8 @@ const AppList = forwardRef<AppListHandle, AppListProps>(function AppList({ apps,
         <md-checkbox
           aria-label={`${app.appLabel} (${app.packageName})`}
           touch-target="wrapper"
-          checked={selectedPackages.has(app.packageName)}
-          onChange={() => togglePackage(app.packageName)}
+          checked={selected.has(app.packageName)}
+          onChange={() => onToggle(app.packageName)}
         />
       ),
       onContextMenu: (e: React.MouseEvent) => handleContextMenu(app, e),
@@ -129,6 +104,4 @@ const AppList = forwardRef<AppListHandle, AppListProps>(function AppList({ apps,
       <AppInfoDialog app={selectedApp} onClose={handleDialogClose} />
     </div>
   )
-})
-
-export default AppList
+}
