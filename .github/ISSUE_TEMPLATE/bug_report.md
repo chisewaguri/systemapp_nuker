@@ -20,4 +20,4 @@ Describe the problem and what you expected instead.
 - Android version and device:
 
 ## Logs or screenshots
-Attach any that show the problem.
+Attach any that show the problem. If applying changes failed, attach `/data/adb/system_app_nuker/last-nuke.log`.

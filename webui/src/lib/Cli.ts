@@ -18,7 +18,25 @@ export class Cli {
     let result: Awaited<ReturnType<typeof exec>>
     try {
       // spawn emits a host error before its listener exists, exec rejects instead.
-      result = await exec(`PATH=/data/adb/ap/bin:/data/adb/ksu/bin:/data/adb/magisk:$PATH; busybox nsenter -t1 -m ${MOD_DIR}/nuke.sh`)
+      // keep the last run's output on disk so bug reports can attach it
+      result = await exec(`
+        PATH=/data/adb/ap/bin:/data/adb/ksu/bin:/data/adb/magisk:$PATH
+        log=${shellQuote(`${PERSIST_DIR}/last-nuke.log`)}
+        out="$log.$$"
+        if ! (: > "$out" && : > "$out.err") 2>/dev/null; then
+          rm -f "$out" "$out.err"
+          busybox nsenter -t1 -m ${MOD_DIR}/nuke.sh
+          exit
+        fi
+        busybox nsenter -t1 -m ${MOD_DIR}/nuke.sh > "$out" 2> "$out.err"
+        status=$?
+        cat "$out"
+        cat "$out.err" >&2
+        cat "$out.err" >> "$out"
+        mv -f "$out" "$log" 2>/dev/null || rm -f "$out"
+        rm -f "$out.err"
+        exit "$status"
+      `)
     } catch (error) {
       show(t('nuke.error', { stderr: error instanceof Error ? error.message : String(error) }), false)
       return false
