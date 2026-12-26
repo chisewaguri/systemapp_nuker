@@ -6,7 +6,7 @@
  * its onBack callback fires.
  *
  * Usage:
- *   const { push, back, consume } = useHistory()
+ *   const { push, consume } = useHistory()
  *
  *   // Push a state when opening a component:
  *   push('about', () => component.close())
@@ -14,9 +14,6 @@
  *   // When the component is dismissed externally (e.g. scrim click),
  *   // tell history to clean up without triggering onBack:
  *   component.onDismiss(() => consume('about'))
- *
- *   // Programmatic back:
- *   closeButton.onclick = () => back()
  */
 import { useRef, useEffect, useCallback } from 'react'
 
@@ -63,10 +60,6 @@ export function useHistory() {
     window.history.pushState({ key }, '')
   }, [])
 
-  const back = useCallback(() => {
-    window.history.back()
-  }, [])
-
   const consume = useCallback((key: string): boolean => {
     if (!entriesRef.current.has(key)) return false
 
@@ -77,7 +70,5 @@ export function useHistory() {
     return true
   }, [])
 
-  const size = useCallback(() => activeKeysRef.current.length, [])
-
-  return { push, back, consume, size }
+  return { push, consume }
 }

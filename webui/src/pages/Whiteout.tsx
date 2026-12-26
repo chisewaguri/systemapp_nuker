@@ -117,6 +117,7 @@ export default function WhiteoutPage() {
       return
     }
     const finalPath = (value.startsWith('/system/') ? value : `/system${value}`).replace(/\/+$/, '')
+    if (whiteoutManager.whiteouts.includes(finalPath)) return
     await saveWhiteouts([...whiteoutManager.whiteouts, finalPath])
   }
 

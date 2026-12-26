@@ -46,6 +46,7 @@ interface AppInfoDialogProps {
 
 export default function AppInfoDialog({ app, onClose }: AppInfoDialogProps) {
   const dialogRef = useRef<MdDialog>(null)
+  const activePkgRef = useRef<string | null>(null)
   const { t } = useTranslation()
   const [displayApp, setDisplayApp] = useState<AppInfo | null>(null)
   const [iconLoaded, setIconLoaded] = useState(false)
@@ -59,12 +60,15 @@ export default function AppInfoDialog({ app, onClose }: AppInfoDialogProps) {
     customizeDialogAnimation(dialogRef.current)
     dialogRef.current.open = !!app
     if (app) {
+      activePkgRef.current = app.packageName
       setDisplayApp(app)
       setImgKey(k => k + 1)
       setIconLoaded(false)
       setIconError(false)
       setIconSrc(`ksu://icon/${app.packageName}`)
       push('app-info', () => dialogRef.current?.close())
+    } else {
+      activePkgRef.current = null
     }
   }, [app, push])
 
@@ -124,7 +128,12 @@ export default function AppInfoDialog({ app, onClose }: AppInfoDialogProps) {
               onLoad={() => setIconLoaded(true)}
               onError={() => {
                 if (!displayApp || iconSrc.startsWith('data:')) return setIconError(true)
-                savedIcon(displayApp.packageName).then(icon => icon ? setIconSrc(icon) : setIconError(true))
+                const pkg = displayApp.packageName
+                savedIcon(pkg).then(icon => {
+                  if (activePkgRef.current !== pkg) return
+                  if (icon) setIconSrc(icon)
+                  else setIconError(true)
+                })
               }}
             />
           )}

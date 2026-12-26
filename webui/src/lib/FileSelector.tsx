@@ -28,6 +28,7 @@ export default function FileSelector({ open, fileType, mode: rawMode = 'path', f
   const mode = folder ? 'path' : rawMode
   const dialogRef = useRef<MdDialog>(null)
   const pathFieldRef = useRef<HTMLElement>(null)
+  const listRequestRef = useRef(0)
   const [currentPath, setCurrentPath] = useState(root)
   const [inputValue, setInputValue] = useState(root)
   const { push, consume } = useHistory()
@@ -36,9 +37,11 @@ export default function FileSelector({ open, fileType, mode: rawMode = 'path', f
   const [switching, setSwitching] = useState(false)
 
   const listFiles = useCallback(async (path: string, skipAnimation = false) => {
+    const requestId = ++listRequestRef.current
     if (!skipAnimation) {
       setSwitching(true)
       await new Promise(r => setTimeout(r, 150))
+      if (listRequestRef.current !== requestId) return
     }
 
     const dirPath = dir(path)
@@ -50,6 +53,7 @@ export default function FileSelector({ open, fileType, mode: rawMode = 'path', f
         [ -d "$f" ] && echo "d|$f" || { ${fileFilter}; }
       done | sort
     `)
+    if (listRequestRef.current !== requestId) return
 
     const items: FileItem[] = []
     if (result.errno === 0) {

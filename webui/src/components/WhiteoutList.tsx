@@ -11,10 +11,8 @@ interface WhiteoutListProps {
 
 export interface WhiteoutListHandle {
   getSelectedWhiteouts: () => string[]
-  clearSelection: () => void
   showCheckboxes: () => void
   hideCheckboxes: () => void
-  isCheckboxVisible: () => boolean
   selectAll: () => void
   deselectAll: () => void
 }
@@ -38,17 +36,12 @@ const WhiteoutList = forwardRef<WhiteoutListHandle, WhiteoutListProps>(function 
 
   useImperativeHandle(ref, () => ({
     getSelectedWhiteouts: () => Array.from(selectedWhiteouts),
-    clearSelection: () => {
-      setSelectedWhiteouts(new Set())
-      handleSelectionChange(new Set())
-    },
     showCheckboxes: () => setCheckboxVisibleWithCallback(true),
     hideCheckboxes: () => {
       setCheckboxVisibleWithCallback(false)
       setSelectedWhiteouts(new Set())
       handleSelectionChange(new Set())
     },
-    isCheckboxVisible: () => checkboxVisible,
     selectAll: () => {
       const all = new Set(filteredWhiteouts)
       setSelectedWhiteouts(all)
