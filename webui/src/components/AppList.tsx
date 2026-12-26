@@ -51,14 +51,17 @@ export default function AppList({ apps, selected, onToggle, searchQuery, selecte
     setSelectedApp(null)
   }, [])
 
+  const query = searchQuery.toLowerCase()
+  const categorySet = selectedCategories.length > 0 ? new Set(selectedCategories) : null
+
   const listItems: SegmentedListItem[] = apps.map(app => {
     const matchesSearch =
-      searchQuery === '' ||
-      app.appLabel.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      app.packageName.toLowerCase().includes(searchQuery.toLowerCase())
+      query === '' ||
+      app.appLabel.toLowerCase().includes(query) ||
+      app.packageName.toLowerCase().includes(query)
 
     const { removal } = getUad(app.packageName)
-    const matchesCategory = selectedCategories.length === 0 || selectedCategories.includes(removal)
+    const matchesCategory = categorySet === null || categorySet.has(removal)
 
     return {
       key: app.packageName,

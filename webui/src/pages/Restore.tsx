@@ -42,14 +42,12 @@ export default function Restore() {
 
   const handleFabClick = useCallback(async () => {
     const started = await runMutation(async () => {
-      const packages = [...selected]
+      const selectedSet = new Set(selected)
       const currentApps = appListManager.nukedAppList
       let count = 0
 
       for (const app of currentApps) {
-        const isSelected = packages.includes(app.packageName)
-
-        if (isSelected) {
+        if (selectedSet.has(app.packageName)) {
           appListManager.setRestore(app.packageName, true)
           count++
         }
@@ -64,7 +62,7 @@ export default function Restore() {
         setApps(appListManager.nukedAppList)
       } else {
         // clear here, the page may unmount before the lists refresh
-        setSelected(prev => new Set([...prev].filter(pkg => !packages.includes(pkg))))
+        setSelected(prev => new Set([...prev].filter(pkg => !selectedSet.has(pkg))))
         // A failed nuke rolls the lists back on disk, so reload either way.
         await Cli.nuke(showSnackBar)
         await Promise.all([appListManager.refresh(), whiteoutManager.refresh()])
@@ -139,13 +137,11 @@ export default function Restore() {
       <Header
         title={t('restore.title')}
         bottomContent={
-          <>
-            <SearchBar
-              value={searchQuery}
-              onChange={setSearchQuery}
-              filter={{ selected: selectedCategories, onToggle: toggleCategory, counts: removalCounts(apps) }}
-            />
-          </>
+          <SearchBar
+            value={searchQuery}
+            onChange={setSearchQuery}
+            filter={{ selected: selectedCategories, onToggle: toggleCategory, counts: removalCounts(apps) }}
+          />
         }
       />
       <AppList

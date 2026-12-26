@@ -11,17 +11,19 @@ export type Removal = 'recommended' | 'advanced' | 'expert' | 'unsafe' | 'unknow
 export type UadSource = { kind: 'downloaded' | 'bundled' | 'none', count: number, date: string | null }
 type Trimmed = Record<string, [string, string]>
 
-export const removalLevels: { id: Removal, color: string, icon: string }[] = [
-  { id: 'recommended', color: 'var(--removal-recommended)', icon: 'verified' },
-  { id: 'advanced', color: 'var(--removal-advanced)', icon: 'info' },
-  { id: 'expert', color: 'var(--removal-expert)', icon: 'warning' },
-  { id: 'unsafe', color: 'var(--removal-unsafe)', icon: 'dangerous' },
-  { id: 'unknown', color: 'var(--removal-unknown)', icon: 'help' },
+export const removalLevels: { id: Removal, color: string }[] = [
+  { id: 'recommended', color: 'var(--removal-recommended)' },
+  { id: 'advanced', color: 'var(--removal-advanced)' },
+  { id: 'expert', color: 'var(--removal-expert)' },
+  { id: 'unsafe', color: 'var(--removal-unsafe)' },
+  { id: 'unknown', color: 'var(--removal-unknown)' },
 ]
+
+const KNOWN_REMOVALS = new Set<string>(['recommended', 'advanced', 'expert', 'unsafe'])
 
 export function toRemoval(value: string): Removal {
   const id = value.toLowerCase()
-  return removalLevels.some(level => level.id === id && id !== 'unknown') ? id as Removal : 'unknown'
+  return KNOWN_REMOVALS.has(id) ? id as Removal : 'unknown'
 }
 
 /** Trims upstream uad_lists.json to `{ pkg: [removal, description] }`, or null when it isnt shaped like one. */
@@ -42,7 +44,11 @@ function isTrimmed(raw: unknown): raw is Trimmed {
   return values.length > 0 && values.every(v => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'string')
 }
 
+type UadEntry = { removal: Removal, description: string | null }
+
+const UNKNOWN_ENTRY: UadEntry = { removal: 'unknown', description: null }
 let entries: Trimmed = {}
+let uadCache = new Map<string, UadEntry>()
 let source: UadSource = { kind: 'none', count: 0, date: null }
 let loading: Promise<UadSource> | null = null
 
@@ -90,6 +96,7 @@ export function loadUad(): Promise<UadSource> {
     // a newer load started while this one was reading, so its result is stale
     if (loading && loading !== current) return loading
     entries = list
+    uadCache = new Map()
     source = read
     return read
   })
@@ -118,12 +125,16 @@ export function uadSource(): UadSource {
   return source
 }
 
-export function getUad(pkg: string): { removal: Removal, description: string | null } {
+export function getUad(pkg: string): UadEntry {
+  const cached = uadCache.get(pkg)
+  if (cached) return cached
   const entry = Object.hasOwn(entries, pkg) ? entries[pkg] : undefined
-  if (!entry) return { removal: 'unknown', description: null }
+  if (!entry) return UNKNOWN_ENTRY
   // uad-ng separates paragraphs with blank lines, which read as gaps in a small card
   const description = entry[1].replace(/\n\s*\n+/g, '\n').trim()
-  return { removal: toRemoval(entry[0]), description: description || null }
+  const normalized: UadEntry = { removal: toRemoval(entry[0]), description: description || null }
+  uadCache.set(pkg, normalized)
+  return normalized
 }
 
 export function removalCounts(apps: { packageName: string }[]): Partial<Record<Removal, number>> {
