@@ -152,7 +152,7 @@ if [ -f "$PM_UNINSTALLED" ]; then
         $0 == "##SAN_SPLIT##" { second = 1; next }
         !second { if ($0 !~ /^$|^#/) applied[$1] = 1; next }
         NF && !($1 in applied) { print $1 }
-    ')
+    ') || { rm -f "$pending_restores"; exit 1; }
     for pkg in $journal_restores; do
         pm install-existing "$pkg" </dev/null >/dev/null 2>&1 ||
             echo "$pkg" >> "$pending_restores" || exit 1
