@@ -47,7 +47,7 @@ function restoreAction(Cli) {
     './components/dialog/BackupRestoreDialog': dialog,
     './components/SnackBar': { useSnackBar: () => ({ show: () => {} }) },
   }
-  for (const name of ['./lib/i18n', './index.css', '@material/web/all.js']) imports[name] = {}
+  for (const name of ['./lib/i18n', './index.css', './lib/material']) imports[name] = {}
   for (const name of ['./components/Layout', './pages/Home', './pages/Restore', './pages/Whiteout', './pages/Settings']) {
     imports[name] = component
   }

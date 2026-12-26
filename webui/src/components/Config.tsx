@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next'
 import type { ConfigItem } from '../data/config'
 import SegmentedList, { type SegmentedListItem } from './SegmentedList'
-import type { MdOutlinedSelect, MdOutlinedTextField } from '@material/web/all'
+import type { MdOutlinedSelect } from '@material/web/select/outlined-select.js'
+import type { MdOutlinedTextField } from '@material/web/textfield/outlined-text-field.js'
 
 interface ConfigProps {
   items: ConfigItem[]

@@ -4,7 +4,7 @@ import { exec } from 'kernelsu-alt'
 import type { MdDialog } from '@material/web/dialog/dialog.js'
 import { customizeDialogAnimation } from '../hooks/useDialogAnimation'
 import { useHistory } from '../hooks/useHistory'
-import type { MdFilledTextField } from '@material/web/all'
+import type { MdFilledTextField } from '@material/web/textfield/filled-text-field.js'
 import { shellFileFilter, shellQuote } from './shell'
 
 interface FileItem {

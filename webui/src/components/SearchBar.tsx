@@ -1,4 +1,4 @@
-import type { MdFilledTextField } from '@material/web/all'
+import type { MdFilledTextField } from '@material/web/textfield/filled-text-field.js'
 import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { removalLevels, type Removal } from '../lib/uad'
