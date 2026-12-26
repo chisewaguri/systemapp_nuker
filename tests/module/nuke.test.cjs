@@ -46,6 +46,8 @@ test('list lines split into package, system apk path and label', () => {
     ['com.b  Label B', 'com.b||Label B'],
     ['com.c Old Label', 'com.c||Old Label'],
     ['com.d /data/app/x/base.apk D', 'com.d||D'],
+    ['com.e /system/bad Label E', 'com.e||Label E'],
+    ['com.f', 'com.f||'],
   ]) {
     const result = spawnSync(shell, ['-c', `${fns}\nparse_list_line '${line}'; echo "$package_name|$saved_path|$label"`], { encoding: 'utf8' })
     if (result.error) throw result.error
@@ -249,3 +251,33 @@ exit 0
     assert.match(fs.readFileSync(`${persist}/pm_uninstalled.txt`, 'utf8'), /com.new/)
   })
 }
+
+test('preserve_whiteouts keeps active app and raw whiteouts and drops restored or unowned ones', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'san-preserve-')).replace(/\\/g, '/')
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const persist = `${dir}/persist`
+  const mod = `${dir}/mod`
+  fs.mkdirSync(persist)
+  fs.mkdirSync(mod)
+  fs.writeFileSync(`${persist}/nuke_list.txt`, 'com.kept /system/app/Kept/Kept.apk Kept\n')
+  fs.writeFileSync(`${persist}/nuke_list.txt.old`, 'com.kept /system/app/Kept/Kept.apk Kept\ncom.restored /system/app/Restored/Restored.apk Restored\n')
+  fs.writeFileSync(`${persist}/raw_whiteouts.txt`, '/system/etc/kept.xml\n')
+  fs.writeFileSync(`${persist}/raw_whiteouts.txt.old`, '/system/etc/kept.xml\n/system/etc/restored.xml\n')
+  const source = fs.readFileSync(path.join(root, '../module/nuke.sh'), 'utf8')
+  const fn = source.match(/preserve_whiteouts\(\) \{[\s\S]*?\n\}/)[0]
+  const result = spawnSync(shell, ['-c', `
+MODDIR='${mod}'
+PERSIST_DIR='${persist}'
+REMOVE_LIST='${persist}/nuke_list.txt'
+find() { printf '%s\\n' '${mod}/system/app/Kept' '${mod}/system/app/Restored' '${mod}/system/etc/kept.xml' '${mod}/system/etc/restored.xml' '${mod}/system/app/Unowned'; }
+whiteout_create() { echo "$1" >> '${dir}/created'; }
+${fn}
+preserve_whiteouts
+`], { encoding: 'utf8' })
+  if (result.error) throw result.error
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(fs.readFileSync(`${dir}/created`, 'utf8').trim().split('\n').sort(), [
+    '/system/app/Kept',
+    '/system/etc/kept.xml',
+  ])
+})
