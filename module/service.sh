@@ -111,17 +111,32 @@ chmod 755 "$PERSIST_DIR/count.sh"
 FAILED_RESTORES="$PERSIST_DIR/restore_failed.tmp"
 rm -f "$FAILED_RESTORES"
 if [ -s "$REMOVE_LIST.old" ]; then
-    while IFS= read -r old_line || [ -n "$old_line" ]; do
-        case "$old_line" in
-            ""|\#*) continue ;;
-        esac
-        pkg=$(echo "$old_line" | awk '{print $1}')
-        awk -v pkg="$pkg" '$1 == pkg { found=1 } END { exit !found }' "$APPLIED" 2>/dev/null && continue
-        restore_success=true
-        pm install-existing "$pkg" </dev/null >/dev/null 2>&1 || restore_success=false
-        pm enable "$pkg" </dev/null >/dev/null 2>&1 || restore_success=false
-        [ "$restore_success" = true ] || echo "$old_line" >> "$FAILED_RESTORES" || exit 1
-    done < "$REMOVE_LIST.old"
+    restored_lines=$({
+        [ -f "$APPLIED" ] && cat "$APPLIED"
+        printf '\n##SAN_SPLIT##\n'
+        cat "$REMOVE_LIST.old"
+    } | awk '
+        $0 == "##SAN_SPLIT##" { second = 1; next }
+        !second { if ($0 !~ /^$|^#/) applied[$1] = 1; next }
+        !/^$|^#/ && !($1 in applied) { print }
+    ')
+    if [ -n "$restored_lines" ]; then
+        _ws_tab=$(printf '\t')
+        printf '%s\n' "$restored_lines" | while IFS= read -r old_line || [ -n "$old_line" ]; do
+            _trimmed="$old_line"
+            while :; do
+                case "$_trimmed" in
+                    ' '*|"$_ws_tab"*) _trimmed=${_trimmed#?} ;;
+                    *) break ;;
+                esac
+            done
+            pkg=${_trimmed%%[ "$_ws_tab"]*}
+            restore_success=true
+            pm install-existing "$pkg" </dev/null >/dev/null 2>&1 || restore_success=false
+            pm enable "$pkg" </dev/null >/dev/null 2>&1 || restore_success=false
+            [ "$restore_success" = true ] || echo "$old_line" >> "$FAILED_RESTORES" || exit 1
+        done || exit 1
+    fi
 fi
 
 # apps pm uninstalled before this boot that were restored before it
@@ -129,8 +144,16 @@ PM_UNINSTALLED="$PERSIST_DIR/pm_uninstalled.txt"
 if [ -f "$PM_UNINSTALLED" ]; then
     pending_restores="$PM_UNINSTALLED.new.$$"
     : > "$pending_restores" || exit 1
-    for pkg in $(cat "$PM_UNINSTALLED"); do
-        awk -v pkg="$pkg" '$1 == pkg { found=1 } END { exit !found }' "$APPLIED" && continue
+    journal_restores=$({
+        [ -f "$APPLIED" ] && cat "$APPLIED"
+        printf '\n##SAN_SPLIT##\n'
+        cat "$PM_UNINSTALLED"
+    } | awk '
+        $0 == "##SAN_SPLIT##" { second = 1; next }
+        !second { if ($0 !~ /^$|^#/) applied[$1] = 1; next }
+        NF && !($1 in applied) { print $1 }
+    ') || { rm -f "$pending_restores"; exit 1; }
+    for pkg in $journal_restores; do
         pm install-existing "$pkg" </dev/null >/dev/null 2>&1 ||
             echo "$pkg" >> "$pending_restores" || exit 1
     done
@@ -143,9 +166,15 @@ rm -f "$FAILED_UNINSTALLS"
 if [ "$nuke_mode" = whiteout_only ]; then
     to_uninstall=""
     visible=$(pm list packages </dev/null) || exit 1
-    for pkg in $(grep -Ev "^$|^#" "$APPLIED" | awk '{print $1}'); do
-        echo "$visible" | grep -qx "package:$pkg" && echo "$pkg" >> "$FAILED_UNINSTALLS"
-    done
+    {
+        printf '%s\n##SAN_APPLIED##\n' "$visible"
+        cat "$APPLIED"
+    } | awk '
+        $0 == "##SAN_APPLIED##" { in_applied = 1; next }
+        !in_applied { sub(/^package:/, ""); vis[$0] = 1; next }
+        !/^$|^#/ && ($1 in vis) { print $1 }
+    ' > "$FAILED_UNINSTALLS"
+    [ -s "$FAILED_UNINSTALLS" ] || rm -f "$FAILED_UNINSTALLS"
 elif [ "$nuke_mode" = uninstall_only ]; then
     to_uninstall=$(grep -Ev "^$|^#" "$APPLIED" | awk '{print $1}')
 else

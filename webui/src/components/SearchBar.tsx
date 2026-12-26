@@ -1,5 +1,5 @@
-import type { MdFilledTextField } from '@material/web/all'
-import { useCallback, useRef, useState } from 'react'
+import type { MdFilledTextField } from '@material/web/textfield/filled-text-field.js'
+import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { removalLevels, type Removal } from '../lib/uad'
 import { useHistory } from '../hooks/useHistory'
@@ -19,7 +19,6 @@ interface SearchBarProps {
 export default function SearchBar({ value, onChange, filter }: SearchBarProps) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
-  const anchor = useRef<HTMLElement>(null)
   const { push, consume } = useHistory()
 
   // back closes the menu instead of leaving the webui, like the dialogs
@@ -59,7 +58,6 @@ export default function SearchBar({ value, onChange, filter }: SearchBarProps) {
             <span className="relative inline-flex">
               <md-icon-button
                 id="removal-filter-anchor"
-                ref={anchor}
                 aria-label={t('removal.filter')}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}

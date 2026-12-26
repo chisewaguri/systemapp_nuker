@@ -25,9 +25,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/master' }}
+
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -82,9 +87,11 @@ jobs:
     - name: Build WebUI
       run: |
         cd webui
-        pnpm lint
         # releases must ship app descriptions, other builds can go without them
-        if ! node scripts/fetch-uad.cjs; then
+        node scripts/fetch-uad.cjs &
+        uad_pid=$!
+        pnpm lint
+        if ! wait "$uad_pid"; then
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then exit 1; fi
           echo "::warning::uad-ng list download failed, building without app descriptions"
         fi
@@ -131,7 +138,7 @@ jobs:
       if: github.ref_type == 'tag'
       run: |
         cd module
-        zip -r "${{ env.RELEASE_ZIP_NAME }}.zip" *
+        zip -r "${{ env.RELEASE_ZIP_NAME }}.zip" * -x 'dummy_zip' 'dummy_zip/*'
         mv "${{ env.RELEASE_ZIP_NAME }}.zip" ../
 
     - name: Upload artifact

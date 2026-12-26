@@ -41,10 +41,15 @@ export async function saveIcons(packages: string[]): Promise<void> {
   if (packages.length === 0) return
   const made = await exec(`mkdir -p ${shellQuote(DIR)}`).catch(() => null)
   if (made?.errno !== 0) return
-  for (const pkg of packages) {
-    const data = await encode(pkg)
-    if (data) await File.write(iconPath(pkg), data).catch(() => {})
-  }
+  let next = 0
+  const workers = Array.from({ length: Math.min(4, packages.length) }, async () => {
+    while (next < packages.length) {
+      const pkg = packages[next++]
+      const data = await encode(pkg)
+      if (data) await File.write(iconPath(pkg), data).catch(() => {})
+    }
+  })
+  await Promise.all(workers)
 }
 
 const loaded = new Map<string, Promise<string | null>>()

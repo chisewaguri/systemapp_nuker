@@ -57,7 +57,7 @@ export class NukeConfig {
       await File.write(filePath, JSON.stringify(config, null, 2))
       snackBar(t('nuke_config.export_success', { path: filePath }))
     } catch {
-      snackBar(t('nuke_config.export_empty'), false)
+      snackBar(t('global.write_error'), false)
     }
   }
 
@@ -86,9 +86,10 @@ export class NukeConfig {
     }
 
     const started = await runMutation(async () => {
+      const systemApps = new Map(appList.systemAppList.map(a => [a.packageName, a]))
       let importedCount = 0
-      for (const pkg of packages) {
-        const app = appList.systemAppList.find(a => a.packageName === pkg)
+      for (const pkg of new Set(packages)) {
+        const app = systemApps.get(pkg)
         if (app && !app.nuked) {
           appList.setNuke(pkg, true)
           importedCount++

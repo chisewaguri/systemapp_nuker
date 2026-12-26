@@ -283,3 +283,81 @@ test('page view state survives a remount, including writes after unmount', () =>
   setSelected(prev => new Set([...prev].filter(pkg => pkg !== 'com.a')))
   assert.deepEqual([...usePageState('restore:selection', new Set())[0]], ['com.b'])
 })
+
+test('config export reports write errors and import deduplicates with one list read', async () => {
+  const shown = []
+  let writesFail = true
+  let systemReads = 0
+  const nuked = []
+  const { NukeConfig } = load('src/lib/NukeConfig.ts', {
+    i18next: { t: (key, args) => (args ? `${key}:${JSON.stringify(args)}` : key) },
+    '../constant': { MOD_ID: 'system_app_nuker', NUKE_CONFIG_VERSION: 2 },
+    './File': { File: { write: async () => { if (writesFail) throw new Error('disk full') } } },
+    './AppList': {},
+    './Cli': { Cli: { nuke: async () => true } },
+    './mutationLock': load('src/lib/mutationLock.ts', {}),
+    './Whiteout': { whiteoutManager: { refresh: async () => {} } },
+  })
+  const fakeAppList = {
+    nukingAppList: [{ packageName: 'com.a', appLabel: 'A' }],
+    get systemAppList() {
+      systemReads++
+      return [
+        { packageName: 'com.a', nuked: false },
+        { packageName: 'com.b', nuked: false },
+      ]
+    },
+    setNuke: pkg => nuked.push(pkg),
+    write: async () => true,
+    refresh: async () => {},
+  }
+  await NukeConfig.export(fakeAppList, (msg, ok = true) => shown.push([msg, ok]))
+  assert.deepEqual(shown, [['global.write_error', false]])
+
+  shown.length = 0
+  const payload = JSON.stringify({ metadata: { modId: 'system_app_nuker', version: 2, timestamp: '1' }, packages: ['com.a', 'com.a', 'com.b'] })
+  await NukeConfig.handleImport(payload, fakeAppList, (msg, ok = true) => shown.push([msg, ok]))
+  assert.equal(systemReads, 1)
+  assert.deepEqual(nuked, ['com.a', 'com.b'])
+  assert.deepEqual(shown, [['nuke_config.import_success:{"count":2}', true]])
+})
+
+test('icon observer does not re-observe failed icons across rerenders', async () => {
+  let effectCallbacks = []
+  let observerCallback
+  let observedCount = 0
+  const { useIconObserver } = load('src/hooks/useIconObserver.ts', {
+    react: {
+      useRef: init => ({ current: init }),
+      useCallback: fn => fn,
+      useEffect: fn => { effectCallbacks.push(fn) },
+    },
+    '../lib/iconCache': { savedIcon: async () => null },
+  }, {
+    IntersectionObserver: class {
+      constructor(cb) { observerCallback = cb }
+      observe() { observedCount++ }
+      unobserve() {}
+      disconnect() {}
+    },
+  })
+  const img = {
+    dataset: { package: 'com.missing' },
+    style: {},
+    classList: { contains: () => false, add: () => {} },
+    parentElement: { querySelector: () => ({ style: {} }) },
+  }
+  const el = { querySelector: () => img }
+  const container = { querySelectorAll: () => [el] }
+  const ref = useIconObserver()
+  ref.current = container
+  for (const fn of effectCallbacks) fn()
+  assert.equal(observedCount, 1)
+  observerCallback([{ isIntersecting: true, target: el }])
+  img.onerror()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(img.dataset.iconState, 'failed')
+  // simulate rerender effect running again
+  effectCallbacks[1]()
+  assert.equal(observedCount, 1)
+})

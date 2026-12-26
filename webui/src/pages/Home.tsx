@@ -44,14 +44,13 @@ export default function Home() {
 
   const applyNuke = useCallback(async () => {
     const started = await runMutation(async () => {
-      const packages = [...selected]
+      const selectedSet = new Set(selected)
+      const packages = [...selectedSet]
       const currentApps = appListManager.systemAppList
       let count = 0
 
       for (const app of currentApps) {
-        const isSelected = packages.includes(app.packageName)
-
-        if (isSelected) {
+        if (selectedSet.has(app.packageName)) {
           appListManager.setNuke(app.packageName, true)
           count++
         }
@@ -66,7 +65,7 @@ export default function Home() {
         setApps(appListManager.systemAppList)
       } else {
         // clear here, the page may unmount before the lists refresh
-        setSelected(prev => new Set([...prev].filter(pkg => !packages.includes(pkg))))
+        setSelected(prev => new Set([...prev].filter(pkg => !selectedSet.has(pkg))))
         await saveIcons(packages)
         // A failed nuke rolls the lists back on disk, so reload either way.
         await Cli.nuke(showSnackBar)
@@ -132,13 +131,11 @@ export default function Home() {
       <Header
         title={t('home.title')}
         bottomContent={
-          <>
-            <SearchBar
-              value={searchQuery}
-              onChange={setSearchQuery}
-              filter={{ selected: selectedCategories, onToggle: toggleCategory, counts: removalCounts(apps) }}
-            />
-          </>
+          <SearchBar
+            value={searchQuery}
+            onChange={setSearchQuery}
+            filter={{ selected: selectedCategories, onToggle: toggleCategory, counts: removalCounts(apps) }}
+          />
         }
       />
       <AppList

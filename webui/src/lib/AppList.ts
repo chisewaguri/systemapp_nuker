@@ -36,10 +36,12 @@ async function listSystemPackages(): Promise<string[]> {
   return stdout.split('\n').map(line => line.trim().replace(/^package:/, '')).filter(Boolean)
 }
 
+const labelCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+
 // pending apps first, then by the name shown in the list
 function byPendingThenLabel(a: AppInfo, b: AppInfo): number {
   if (a.pending !== b.pending) return a.pending ? -1 : 1
-  return a.appLabel.localeCompare(b.appLabel, undefined, { sensitivity: 'base', numeric: true })
+  return labelCollator.compare(a.appLabel, b.appLabel)
 }
 
 export default class AppList {
@@ -65,9 +67,20 @@ export default class AppList {
     const previousNuking = this.#nuking.map(app => ({ ...app }))
     this.#writable = false
     try {
-      await this.#getSystemAppList()
-      await this.#getNukedAppList()
-      await this.#getNukePendingList()
+      if (isDev()) {
+        this.#apps = await this.#getSystemAppList()
+        this.#applyNukedAppList('')
+        this.#applyNukePendingList('')
+      } else {
+        const [apps, oldNukeList, currentNukeList] = await Promise.all([
+          this.#getSystemAppList(),
+          File.readIfExists(`${this.#nukeListPath}.old`),
+          File.readIfExists(this.#nukeListPath),
+        ])
+        this.#apps = apps
+        this.#applyNukedAppList(oldNukeList)
+        this.#applyNukePendingList(currentNukeList)
+      }
       this.#writable = true
     } catch (error) {
       this.#apps = previousApps
@@ -79,7 +92,7 @@ export default class AppList {
 
   async #getSystemAppList() {
     if (isDev()) {
-      this.#apps = [
+      return [
         { packageName: 'com.android.settings', versionName: '14.0', versionCode: 1, appLabel: 'Settings', isSystem: true, uid: 1000, nuked: false, pending: false },
         { packageName: 'com.android.systemui', versionName: '14.0', versionCode: 1, appLabel: 'System UI', isSystem: true, uid: 1000, nuked: false, pending: false },
         { packageName: 'com.miui.home', versionName: '14.0', versionCode: 1, appLabel: 'Mi Launcher', isSystem: true, uid: 1000, nuked: false, pending: false },
@@ -90,7 +103,6 @@ export default class AppList {
         { packageName: 'com.miui.videoplayer', versionName: '5.0', versionCode: 1, appLabel: 'Mi Video', isSystem: true, uid: 1000, nuked: false, pending: false },
         { packageName: 'com.xiaomi.midrive', versionName: '3.0', versionCode: 1, appLabel: 'Mi Drive', isSystem: true, uid: 1000, nuked: false, pending: false },
       ]
-      return
     }
 
     const pkgs = await listSystemPackages()
@@ -110,7 +122,7 @@ export default class AppList {
     }
 
     const infoByPackage = new Map(infos.map(info => [info.packageName, info]))
-    this.#apps = pkgs.map((packageName: string) => {
+    return pkgs.map((packageName: string) => {
       const info = infoByPackage.get(packageName)
       return {
         packageName,
@@ -125,34 +137,36 @@ export default class AppList {
     })
   }
 
-  async #getNukedAppList() {
+  #applyNukedAppList(nukeList: string) {
+    const byPkg = new Map(this.#apps.map(app => [app.packageName, app]))
     if (isDev()) {
       for (const pkg of ['com.android.chrome', 'com.facebook.katana']) {
-        const existing = this.#apps.find(app => app.packageName === pkg)
+        const existing = byPkg.get(pkg)
         if (existing) {
           existing.nuked = true
         } else {
-          this.#apps.push({
+          const added: AppInfo = {
             packageName: pkg, versionName: null, versionCode: null,
             appLabel: pkg === 'com.android.chrome' ? 'Chrome' : 'Facebook',
             isSystem: false, uid: null, nuked: true, pending: false,
-          })
+          }
+          this.#apps.push(added)
+          byPkg.set(pkg, added)
         }
       }
       return
     }
 
-    const nukeList = await File.readIfExists(`${this.#nukeListPath}.old`)
     const nukedApps = nukeList.split('\n').filter(line => line.trim() && !line.startsWith('#') && !line.startsWith('$'))
 
     for (const line of nukedApps) {
       const { packageName: pkg, appLabel: label } = parseNukeLine(line)
 
-      const existing = this.#apps.find(app => app.packageName === pkg)
+      const existing = byPkg.get(pkg)
       if (existing) {
         existing.nuked = true
       } else {
-        this.#apps.push({
+        const added: AppInfo = {
           packageName: pkg,
           versionName: null,
           versionCode: null,
@@ -161,26 +175,29 @@ export default class AppList {
           uid: null,
           nuked: true,
           pending: false,
-        })
+        }
+        this.#apps.push(added)
+        byPkg.set(pkg, added)
       }
     }
   }
 
-  async #getNukePendingList() {
+  #applyNukePendingList(nukeList: string) {
     if (isDev()) {
-      const nukingPkgs = ['com.miui.videoplayer', 'com.xiaomi.midrive']
+      const nukingPkgs = new Set(['com.miui.videoplayer', 'com.xiaomi.midrive'])
       this.#nuking = this.#apps
-        .filter(app => nukingPkgs.includes(app.packageName))
+        .filter(app => nukingPkgs.has(app.packageName))
         .map(app => ({ packageName: app.packageName, appLabel: app.appLabel }))
       this.#savedNuking = this.#nuking.map(app => ({ ...app }))
       this.#updatePending()
       return
     }
 
-    const nukeList = await File.readIfExists(`${this.#nukeListPath}`)
+    const existingPkgs = new Set(this.#apps.map(item => item.packageName))
     this.#nuking = parseNuking(nukeList)
     for (const app of this.#nuking) {
-      if (this.#apps.some(item => item.packageName === app.packageName)) continue
+      if (existingPkgs.has(app.packageName)) continue
+      existingPkgs.add(app.packageName)
       this.#apps.push({
         packageName: app.packageName,
         versionName: null,

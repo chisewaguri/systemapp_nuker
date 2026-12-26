@@ -49,14 +49,8 @@
 @utility pb-safe {
   padding-bottom: var(--bottom-inset, 0px);
 }
-@utility h-header {
-  height: calc(64px + var(--top-inset, 0px));
-}
 @utility h-bottombar {
   height: calc(64px + var(--bottom-inset, 0px));
-}
-@utility top-after-header {
-  top: calc(64px + var(--top-inset, 0px));
 }
 @utility bottom-before-bottombar {
   bottom: calc(64px + var(--bottom-inset, 0px));

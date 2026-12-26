@@ -4,17 +4,21 @@ import { savedIcon } from '../lib/iconCache'
 export function useIconObserver() {
   const containerRef = useRef<HTMLDivElement>(null)
   const observerRef = useRef<IntersectionObserver | null>(null)
+  const observedRef = useRef<WeakSet<HTMLElement>>(new WeakSet())
 
   const loadIcon = useCallback((img: HTMLImageElement) => {
-    if (img.classList.contains('loaded')) return
+    if (img.dataset.iconState) return
+    img.dataset.iconState = 'loading'
 
     img.onload = () => {
+      img.dataset.iconState = 'loaded'
       img.classList.add('loaded')
       img.style.opacity = '1'
       const loader = img.parentElement?.querySelector<HTMLElement>('.icon-loader')
       if (loader) loader.style.display = 'none'
     }
     const showFallback = () => {
+      img.dataset.iconState = 'failed'
       img.style.display = 'none'
       const fallback = img.parentElement?.querySelector<HTMLElement>('.icon-fallback')
       if (fallback) fallback.style.display = 'flex'
@@ -32,12 +36,16 @@ export function useIconObserver() {
   }, [])
 
   const observeElements = useCallback(() => {
-    if (!containerRef.current || !observerRef.current) return
+    const container = containerRef.current
+    const observer = observerRef.current
+    if (!container || !observer) return
 
-    containerRef.current.querySelectorAll<HTMLElement>('.icon-container').forEach(el => {
+    container.querySelectorAll<HTMLElement>('.icon-container').forEach(el => {
+      if (observedRef.current.has(el)) return
       const img = el.querySelector<HTMLImageElement>('.app-icon')
-      if (img && !img.classList.contains('loaded')) {
-        observerRef.current?.observe(el)
+      if (img && !img.dataset.iconState) {
+        observedRef.current.add(el)
+        observer.observe(el)
       }
     })
   }, [])
@@ -45,6 +53,7 @@ export function useIconObserver() {
   useEffect(() => {
     if (!containerRef.current) return
 
+    observedRef.current = new WeakSet()
     observerRef.current = new IntersectionObserver(
       (entries) => {
         entries.forEach(entry => {
@@ -66,6 +75,7 @@ export function useIconObserver() {
     return () => {
       observerRef.current?.disconnect()
       observerRef.current = null
+      observedRef.current = new WeakSet()
     }
   }, [loadIcon, observeElements])
 
