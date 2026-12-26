@@ -121,8 +121,16 @@ if [ -s "$REMOVE_LIST.old" ]; then
         !/^$|^#/ && !($1 in applied) { print }
     ')
     if [ -n "$restored_lines" ]; then
+        _ws_tab=$(printf '\t')
         printf '%s\n' "$restored_lines" | while IFS= read -r old_line || [ -n "$old_line" ]; do
-            pkg=${old_line%% *}
+            _trimmed="$old_line"
+            while :; do
+                case "$_trimmed" in
+                    ' '*|"$_ws_tab"*) _trimmed=${_trimmed#?} ;;
+                    *) break ;;
+                esac
+            done
+            pkg=${_trimmed%%[ "$_ws_tab"]*}
             restore_success=true
             pm install-existing "$pkg" </dev/null >/dev/null 2>&1 || restore_success=false
             pm enable "$pkg" </dev/null >/dev/null 2>&1 || restore_success=false

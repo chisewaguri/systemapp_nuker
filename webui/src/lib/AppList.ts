@@ -68,15 +68,16 @@ export default class AppList {
     this.#writable = false
     try {
       if (isDev()) {
-        await this.#getSystemAppList()
+        this.#apps = await this.#getSystemAppList()
         this.#applyNukedAppList('')
         this.#applyNukePendingList('')
       } else {
-        const [, oldNukeList, currentNukeList] = await Promise.all([
+        const [apps, oldNukeList, currentNukeList] = await Promise.all([
           this.#getSystemAppList(),
           File.readIfExists(`${this.#nukeListPath}.old`),
           File.readIfExists(this.#nukeListPath),
         ])
+        this.#apps = apps
         this.#applyNukedAppList(oldNukeList)
         this.#applyNukePendingList(currentNukeList)
       }
@@ -91,7 +92,7 @@ export default class AppList {
 
   async #getSystemAppList() {
     if (isDev()) {
-      this.#apps = [
+      return [
         { packageName: 'com.android.settings', versionName: '14.0', versionCode: 1, appLabel: 'Settings', isSystem: true, uid: 1000, nuked: false, pending: false },
         { packageName: 'com.android.systemui', versionName: '14.0', versionCode: 1, appLabel: 'System UI', isSystem: true, uid: 1000, nuked: false, pending: false },
         { packageName: 'com.miui.home', versionName: '14.0', versionCode: 1, appLabel: 'Mi Launcher', isSystem: true, uid: 1000, nuked: false, pending: false },
@@ -102,7 +103,6 @@ export default class AppList {
         { packageName: 'com.miui.videoplayer', versionName: '5.0', versionCode: 1, appLabel: 'Mi Video', isSystem: true, uid: 1000, nuked: false, pending: false },
         { packageName: 'com.xiaomi.midrive', versionName: '3.0', versionCode: 1, appLabel: 'Mi Drive', isSystem: true, uid: 1000, nuked: false, pending: false },
       ]
-      return
     }
 
     const pkgs = await listSystemPackages()
@@ -122,7 +122,7 @@ export default class AppList {
     }
 
     const infoByPackage = new Map(infos.map(info => [info.packageName, info]))
-    this.#apps = pkgs.map((packageName: string) => {
+    return pkgs.map((packageName: string) => {
       const info = infoByPackage.get(packageName)
       return {
         packageName,

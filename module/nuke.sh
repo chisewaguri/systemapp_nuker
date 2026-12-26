@@ -108,18 +108,39 @@ is_apk_path() {
 # lines from before 2.1 have no path column, so everything after pkg is label.
 # old versions could save a bad path, keep it out of the label.
 parse_list_line() {
+    _ws_tab=$(printf '\t')
     line_rest="$1"
-    while [ "${line_rest# }" != "$line_rest" ]; do line_rest=${line_rest# }; done
-    package_name=${line_rest%% *}
+    while :; do
+        case "$line_rest" in
+            ' '*|"$_ws_tab"*) line_rest=${line_rest#?} ;;
+            *) break ;;
+        esac
+    done
+    package_name=${line_rest%%[ "$_ws_tab"]*}
     line_rest=${line_rest#"$package_name"}
-    while [ "${line_rest# }" != "$line_rest" ]; do line_rest=${line_rest# }; done
-    saved_path=${line_rest%% *}
+    while :; do
+        case "$line_rest" in
+            ' '*|"$_ws_tab"*) line_rest=${line_rest#?} ;;
+            *) break ;;
+        esac
+    done
+    saved_path=${line_rest%%[ "$_ws_tab"]*}
     if is_apk_path "$saved_path"; then
         label=${line_rest#"$saved_path"}
-        while [ "${label# }" != "$label" ]; do label=${label# }; done
+        while :; do
+            case "$label" in
+                ' '*|"$_ws_tab"*) label=${label#?} ;;
+                *) break ;;
+            esac
+        done
     elif [ "${saved_path#/}" != "$saved_path" ]; then
         label=${line_rest#"$saved_path"}
-        while [ "${label# }" != "$label" ]; do label=${label# }; done
+        while :; do
+            case "$label" in
+                ' '*|"$_ws_tab"*) label=${label#?} ;;
+                *) break ;;
+            esac
+        done
         saved_path=""
     else
         label="$line_rest"
