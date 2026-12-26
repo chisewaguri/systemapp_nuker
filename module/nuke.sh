@@ -287,9 +287,12 @@ preserve_whiteouts() {
             if ((w in cur_target) || (w in cur_raw)) print w
         }
     ') || return 1
-    for whiteout in $kept; do
+    while IFS= read -r whiteout; do
+        [ -n "$whiteout" ] || continue
         whiteout_create "$whiteout" > /dev/null || return 1
-    done
+    done <<EOF
+$kept
+EOF
 }
 
 # update from saved paths without asking pm about apps it cant see
