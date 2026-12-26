@@ -71,7 +71,7 @@ export default function FileSelector({ open, fileType, mode: rawMode = 'path', f
     }
 
     setFiles(items)
-    if (!skipAnimation) setSwitching(false)
+    setSwitching(false)
   }, [fileType, root])
 
   useLayoutEffect(() => {
