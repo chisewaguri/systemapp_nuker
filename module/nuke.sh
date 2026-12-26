@@ -108,15 +108,21 @@ is_apk_path() {
 # lines from before 2.1 have no path column, so everything after pkg is label.
 # old versions could save a bad path, keep it out of the label.
 parse_list_line() {
-    package_name=$(echo "$1" | awk '{print $1}')
-    saved_path=$(echo "$1" | awk '{print $2}')
+    line_rest="$1"
+    while [ "${line_rest# }" != "$line_rest" ]; do line_rest=${line_rest# }; done
+    package_name=${line_rest%% *}
+    line_rest=${line_rest#"$package_name"}
+    while [ "${line_rest# }" != "$line_rest" ]; do line_rest=${line_rest# }; done
+    saved_path=${line_rest%% *}
     if is_apk_path "$saved_path"; then
-        label=$(echo "$1" | sed 's/^[^ ]* [^ ]* *//')
-    elif echo "$saved_path" | grep -q '^/'; then
-        label=$(echo "$1" | sed 's/^[^ ]* [^ ]* *//')
+        label=${line_rest#"$saved_path"}
+        while [ "${label# }" != "$label" ]; do label=${label# }; done
+    elif [ "${saved_path#/}" != "$saved_path" ]; then
+        label=${line_rest#"$saved_path"}
+        while [ "${label# }" != "$label" ]; do label=${label# }; done
         saved_path=""
     else
-        label=$(echo "$1" | sed 's/^[^ ]* *//')
+        label="$line_rest"
         saved_path=""
     fi
 }
@@ -167,8 +173,16 @@ uninstall_for_user() {
 # .old yet, so the usual restore skips them.
 reinstall_unlisted() {
     [ -f "$PM_UNINSTALLED" ] || return 0
-    for pkg in $(cat "$PM_UNINSTALLED"); do
-        awk -v pkg="$pkg" '$1 == pkg { found=1 } END { exit !found }' "$REMOVE_LIST" 2>/dev/null && continue
+    unlisted=$({
+        [ -f "$REMOVE_LIST" ] && cat "$REMOVE_LIST"
+        printf '\n##SAN_SPLIT##\n'
+        cat "$PM_UNINSTALLED"
+    } | awk '
+        $0 == "##SAN_SPLIT##" { second = 1; next }
+        !second { if ($0 !~ /^$|^#/) listed[$1] = 1; next }
+        NF && !($1 in listed) { print $1 }
+    ')
+    for pkg in $unlisted; do
         pm install-existing "$pkg" </dev/null >/dev/null 2>&1
     done
 }
@@ -195,70 +209,64 @@ replace_file() {
     mv -f "$temp_file" "$target_file" || { rm -f "$temp_file"; return 1; }
 }
 
-whiteout_has_saved_path() {
-    target="$1"
-    [ -f "$REMOVE_LIST" ] || return 1
-    while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in
-            ""|\#*) continue ;;
-        esac
-        saved_path=$(echo "$line" | awk '{print $2}')
-        is_apk_path "$saved_path" || continue
-        [ "$(normalize_whiteout_path "$(whiteout_target "$saved_path")")" = "$target" ] && return 0
-    done < "$REMOVE_LIST"
-    return 1
-}
-
-whiteout_is_raw() {
-    target="$1"
-    [ -f "$PERSIST_DIR/raw_whiteouts.txt" ] || return 1
-    while IFS= read -r raw_path || [ -n "$raw_path" ]; do
-        case "$raw_path" in
-            ""|\#*) continue ;;
-        esac
-        [ "$(normalize_whiteout_path "$raw_path")" = "$target" ] && return 0
-    done < "$PERSIST_DIR/raw_whiteouts.txt"
-    return 1
-}
-
-raw_whiteout_was_restored() {
-    restore_target="$1"
-    [ -f "$PERSIST_DIR/raw_whiteouts.txt.old" ] || return 1
-    while IFS= read -r old_raw_path || [ -n "$old_raw_path" ]; do
-        case "$old_raw_path" in
-            ""|\#*) continue ;;
-        esac
-        [ "$(normalize_whiteout_path "$old_raw_path")" = "$restore_target" ] || continue
-        whiteout_is_raw "$restore_target" && return 1
-        return 0
-    done < "$PERSIST_DIR/raw_whiteouts.txt.old"
-    return 1
-}
-
-whiteout_was_restored() {
-    restore_target="$1"
-    [ -f "$REMOVE_LIST.old" ] || return 1
-    while IFS= read -r old_line || [ -n "$old_line" ]; do
-        case "$old_line" in
-            ""|\#*) continue ;;
-        esac
-        old_package_name=$(echo "$old_line" | awk '{print $1}')
-        old_saved_path=$(echo "$old_line" | awk '{print $2}')
-        is_apk_path "$old_saved_path" || continue
-        [ "$(normalize_whiteout_path "$(whiteout_target "$old_saved_path")")" = "$restore_target" ] || continue
-        awk -v pkg="$old_package_name" '$1 == pkg { found=1 } END { exit !found }' "$REMOVE_LIST" 2>/dev/null || return 0
-    done < "$REMOVE_LIST.old"
-    return 1
-}
-
 # a whiteout with no owner hid a pre-2.1 app whose path couldnt be recovered.
 # dropping it lets service.sh uninstall that app for user 0 at boot.
 preserve_whiteouts() {
-    for old_whiteout in $(find "$MODDIR" -type c 2>/dev/null); do
-        whiteout=$(normalize_whiteout_path "${old_whiteout#"$MODDIR"}")
-        raw_whiteout_was_restored "$whiteout" && continue
-        whiteout_was_restored "$whiteout" && continue
-        whiteout_has_saved_path "$whiteout" || whiteout_is_raw "$whiteout" || continue
+    [ -d "$MODDIR" ] || return 0
+    existing=$(find "$MODDIR" -type c 2>/dev/null)
+    [ -n "$existing" ] || return 0
+    kept=$({
+        printf '##SAN_CUR_LIST##\n'
+        [ -f "$REMOVE_LIST" ] && cat "$REMOVE_LIST"
+        printf '\n##SAN_OLD_LIST##\n'
+        [ -f "$REMOVE_LIST.old" ] && cat "$REMOVE_LIST.old"
+        printf '\n##SAN_CUR_RAW##\n'
+        [ -f "$PERSIST_DIR/raw_whiteouts.txt" ] && cat "$PERSIST_DIR/raw_whiteouts.txt"
+        printf '\n##SAN_OLD_RAW##\n'
+        [ -f "$PERSIST_DIR/raw_whiteouts.txt.old" ] && cat "$PERSIST_DIR/raw_whiteouts.txt.old"
+        printf '\n##SAN_EXISTING##\n%s\n' "$existing"
+    } | awk -v moddir="$MODDIR" '
+        function norm(p) {
+            if (p ~ /^\/system\//) return p
+            if (p ~ /^\//) return "/system" p
+            return "/system/" p
+        }
+        function is_apk(p) {
+            return p ~ /^\/.*\.apk$/ && p !~ /^\/data\/app\//
+        }
+        function target_of(p,   d, par) {
+            d = p; sub(/\/[^\/]*$/, "", d)
+            par = d; sub(/\/[^\/]*$/, "", par)
+            return (par ~ /\/(app|priv-app)$/) ? d : p
+        }
+        $0 == "##SAN_CUR_LIST##" { sec = 1; next }
+        $0 == "##SAN_OLD_LIST##" { sec = 2; next }
+        $0 == "##SAN_CUR_RAW##"  { sec = 3; next }
+        $0 == "##SAN_OLD_RAW##"  { sec = 4; next }
+        $0 == "##SAN_EXISTING##" { sec = 5; next }
+        sec < 5 && ($0 == "" || $0 ~ /^#/) { next }
+        sec == 1 {
+            cur_pkg[$1] = 1
+            if (is_apk($2)) cur_target[norm(target_of($2))] = 1
+            next
+        }
+        sec == 2 {
+            if (is_apk($2) && !($1 in cur_pkg)) restored_app[norm(target_of($2))] = 1
+            next
+        }
+        sec == 3 { cur_raw[norm($0)] = 1; next }
+        sec == 4 { old_raw[norm($0)] = 1; next }
+        sec == 5 {
+            if ($0 == "") next
+            w = $0
+            if (index(w, moddir) == 1) w = substr(w, length(moddir) + 1)
+            w = norm(w)
+            if ((w in old_raw) && !(w in cur_raw)) next
+            if (w in restored_app) next
+            if ((w in cur_target) || (w in cur_raw)) print w
+        }
+    ') || return 1
+    for whiteout in $kept; do
         whiteout_create "$whiteout" > /dev/null || return 1
     done
 }
@@ -269,12 +277,15 @@ nuke_saved_apps() {
         case "$line" in
             ""|\#*) continue ;;
         esac
-        package_name=$(echo "$line" | awk '{print $1}')
-        saved_path=$(echo "$line" | awk '{print $2}')
+        parse_list_line "$line"
         is_apk_path "$saved_path" && { whiteout_create "$(whiteout_target "$saved_path")" > /dev/null || return 1; }
         # with the system apk hidden, a /data/app update is a plain user app
-        if ! is_apk_path "$saved_path" || get_apk_path "$package_name" | grep -q '^/data/app'; then
+        if ! is_apk_path "$saved_path"; then
             uninstall_for_user "$package_name" || return 1
+        else
+            case "$(get_apk_path "$package_name")" in
+                /data/app*) uninstall_for_user "$package_name" || return 1 ;;
+            esac
         fi
     done < "$REMOVE_LIST"
 }
@@ -284,29 +295,35 @@ nuke_saved_apps() {
 # its length, and that length shows up as one printable char when it falls in
 # range. the format is internal and an OTA can wipe it, so a package found
 # nowhere or at two system paths gets no path.
-# reading every cache file takes about 20s for 660 apps, and only runs on update
 cached_apk_paths() {
-    for cache in /data/system/package_cache/*/*; do
-        [ -f "$cache" ] || continue
-        tr -d '\000' < "$cache" | tr -c 'A-Za-z0-9._/-' '\n' |
-            awk -v want="$1" '
-                BEGIN {
-                    n = split(want, w, " "); for (i = 1; i <= n; i++) wanted[w[i]] = 1
-                    for (i = 32; i < 127; i++) chr[i] = sprintf("%c", i)
-                }
-                /\/[A-Za-z0-9._\/-]*\.apk$/ {
-                    i = index($0, "/")
-                    head = substr($0, 1, i - 1)
-                    apk = substr($0, i)
-                    # a 47 char path has "/" as its length char, so it looks like "//..."
-                    if (substr(apk, 2, 1) == "/") apk = substr(apk, 2)
-                    else if (head != "" && substr(head, length(head)) == chr[length(apk)]) head = substr(head, 1, length(head) - 1)
-                    if (head == "") head = prev
-                    if (head in wanted) print head " " apk
-                    exit
-                }
-                NF { prev = $0 }'
-    done | sort -u | awk '$2 !~ /^\/data\// { n[$1]++; path[$1] = $2 } END { for (p in n) if (n[p] == 1) print p " " path[p] }'
+    {
+        for cache in /data/system/package_cache/*/*; do
+            [ -f "$cache" ] || continue
+            printf '\nSAN_CACHE_BOUNDARY\n'
+            cat "$cache"
+        done
+    } | tr -d '\000' | tr -c 'A-Za-z0-9._/-' '\n' |
+        awk -v want="$1" '
+            BEGIN {
+                n = split(want, w, " "); for (i = 1; i <= n; i++) wanted[w[i]] = 1
+                for (i = 32; i < 127; i++) chr[i] = sprintf("%c", i)
+            }
+            $0 == "SAN_CACHE_BOUNDARY" { prev = ""; done_file = 0; next }
+            done_file { next }
+            /\/[A-Za-z0-9._\/-]*\.apk$/ {
+                i = index($0, "/")
+                head = substr($0, 1, i - 1)
+                apk = substr($0, i)
+                # a 47 char path has "/" as its length char, so it looks like "//..."
+                if (substr(apk, 2, 1) == "/") apk = substr(apk, 2)
+                else if (head != "" && substr(head, length(head)) == chr[length(apk)]) head = substr(head, 1, length(head) - 1)
+                if (head == "") head = prev
+                if (head in wanted) print head " " apk
+                done_file = 1
+                next
+            }
+            NF { prev = $0 }' |
+        sort -u | awk '$2 !~ /^\/data\// { n[$1]++; path[$1] = $2 } END { for (p in n) if (n[p] == 1) print p " " path[p] }'
 }
 
 # pre-2.1 lists have no apk path, and pm cant report it once a whiteout hides
@@ -337,7 +354,9 @@ recover_legacy_paths() {
 prepare_nuke_list() {
     [ -s "$REMOVE_LIST" ] || return 0
     list_tmp="$REMOVE_LIST.tmp.$$"
-    system_pkgs=$(pm list packages -s </dev/null)
+    system_pkgs="
+$(pm list packages -s </dev/null)
+"
 
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
@@ -348,18 +367,30 @@ prepare_nuke_list() {
         [ -n "$saved_path" ] || saved_path=$(old_apk_path "$package_name")
         apk_path=$(get_apk_path "$package_name")
         factory_path=""
-        if echo "$apk_path" | grep -q '^/data/app' || [ -z "$saved_path" ]; then
+        case "$apk_path" in
+            /data/app*) is_data_apk=true ;;
+            *) is_data_apk=false ;;
+        esac
+        if [ "$is_data_apk" = true ] || [ -z "$saved_path" ]; then
             factory_path=$(get_factory_apk_path "$package_name")
             is_apk_path "$factory_path" && saved_path="$factory_path"
         fi
-        if echo "$apk_path" | grep -q '^/data/app' && echo "$system_pkgs" | grep -qx "package:$package_name"; then
+        case "$system_pkgs" in
+            *"
+package:$package_name
+"*) is_sys_pkg=true ;;
+            *) is_sys_pkg=false ;;
+        esac
+        if [ "$is_data_apk" = true ] && [ "$is_sys_pkg" = true ]; then
             if [ "$update" = true ] && [ "$nuke_mode" != whiteout_only ]; then
                 pm uninstall-system-updates "$package_name" </dev/null >/dev/null 2>&1 || true
                 apk_path=$(get_apk_path "$package_name")
-                if echo "$apk_path" | grep -q '^/data/app'; then
-                    uninstall_for_user "$package_name" || { rm -f "$list_tmp"; return 1; }
-                    apk_path=""
-                fi
+                case "$apk_path" in
+                    /data/app*)
+                        uninstall_for_user "$package_name" || { rm -f "$list_tmp"; return 1; }
+                        apk_path=""
+                        ;;
+                esac
                 [ -n "$apk_path" ] || apk_path="$saved_path"
             else
                 if [ -n "$saved_path" ]; then
@@ -376,22 +407,16 @@ prepare_nuke_list() {
                 echo "$package_name $saved_path $label" || { rm -f "$list_tmp"; return 1; }
                 continue
             fi
-            if [ -f "$REMOVE_LIST.old" ] && awk -v pkg="$package_name" '$1 == pkg { found=1 } END { exit !found }' "$REMOVE_LIST.old"; then
-                echo "$package_name  $label" || { rm -f "$list_tmp"; return 1; }
-                continue
-            fi
-            if [ "$update" = true ] && find "$MODDIR" -type c 2>/dev/null | grep -q .; then
-                echo "$package_name  $label" || { rm -f "$list_tmp"; return 1; }
-                continue
-            fi
             echo "$package_name  $label" || { rm -f "$list_tmp"; return 1; }
             continue
         fi
         # the old whiteout hides the system apk, so pm only sees the /data/app update
-        if echo "$apk_path" | grep -q '^/data/app'; then
-            echo "$package_name $saved_path $label" || { rm -f "$list_tmp"; return 1; }
-            continue
-        fi
+        case "$apk_path" in
+            /data/app*)
+                echo "$package_name $saved_path $label" || { rm -f "$list_tmp"; return 1; }
+                continue
+                ;;
+        esac
 
         echo "$package_name $apk_path $label" || { rm -f "$list_tmp"; return 1; }
     done < "$REMOVE_LIST" > "$list_tmp" || { rm -f "$list_tmp"; return 1; }
@@ -405,17 +430,21 @@ nuke_system_apps() {
     total=$(grep -Ev "^$|^#" "$REMOVE_LIST" | wc -l)
     list_tmp="$REMOVE_LIST.tmp.$$"
 
-    # remove any updates for the apps being nuked
-    system_pkgs=$(pm list packages -s </dev/null)
-    for package_name in $(grep -Ev "^$|^#" "$REMOVE_LIST" | awk '{print $1}'); do
-        # check if it's a system app that has been updated
-        if [ "$nuke_mode" != whiteout_only ] && echo "$system_pkgs" | grep -qx "package:$package_name" && get_apk_path "$package_name" | grep -q "/data/app"; then
-            pm uninstall-system-updates "$package_name" </dev/null >/dev/null 2>&1 || true
-        fi
-    done
+    system_pkgs="
+$(pm list packages -s </dev/null)
+"
 
     if [ "$nuke_mode" = uninstall_only ]; then
         for package_name in $(grep -Ev "^$|^#" "$REMOVE_LIST" | awk '{print $1}'); do
+            case "$system_pkgs" in
+                *"
+package:$package_name
+"*)
+                    case "$(get_apk_path "$package_name")" in
+                        /data/app*) pm uninstall-system-updates "$package_name" </dev/null >/dev/null 2>&1 || true ;;
+                    esac
+                    ;;
+            esac
             if pm list packages "$package_name" </dev/null 2>/dev/null | grep -qx "package:$package_name"; then
                 echo "$package_name" >> "$PM_UNINSTALLED" || return 1
                 pm uninstall --user 0 "$package_name" </dev/null >/dev/null 2>&1
@@ -438,19 +467,34 @@ nuke_system_apps() {
             esac
             parse_list_line "$line"
             apk_path=$(get_apk_path "$package_name")
-            if echo "$apk_path" | grep -q '^/data/app'; then
-                factory_path=$(get_factory_apk_path "$package_name")
-                is_apk_path "$factory_path" && saved_path="$factory_path"
-                uninstall_for_user "$package_name" || { rm -f "$list_tmp"; return 1; }
-                apk_path=""
-            fi
+            case "$apk_path" in
+                /data/app*)
+                    if [ "$nuke_mode" != whiteout_only ]; then
+                        case "$system_pkgs" in
+                            *"
+package:$package_name
+"*)
+                                pm uninstall-system-updates "$package_name" </dev/null >/dev/null 2>&1 || true
+                                apk_path=$(get_apk_path "$package_name")
+                                ;;
+                        esac
+                    fi
+                    ;;
+            esac
+            case "$apk_path" in
+                /data/app*)
+                    factory_path=$(get_factory_apk_path "$package_name")
+                    is_apk_path "$factory_path" && saved_path="$factory_path"
+                    uninstall_for_user "$package_name" || { rm -f "$list_tmp"; return 1; }
+                    apk_path=""
+                    ;;
+            esac
             [ -n "$apk_path" ] || apk_path="$saved_path"
             if [ "$apk_path" != "" ]; then
                 if ! whiteout_create "$(whiteout_target "$apk_path")" > /dev/null; then
                     rm -f "$list_tmp"
                     return 1
                 fi
-                ls "$MODULE_UPDATE_DIR$apk_path" 2>/dev/null
             elif [ "$nuke_mode" = whiteout_only ]; then
                 echo "no system APK path for $package_name, left visible" >&2
             elif ! uninstall_for_user "$package_name"; then
@@ -468,8 +512,16 @@ nuke_system_apps() {
     # this means a reboot is required to restore first then only pm install-existing can work immediately
     # showing "Uninstall only mode detected" to stdout allows webui to skip the reboot button
     if [ -f "$REMOVE_LIST.old" ]; then
-        for pkg in $(grep -Ev "^$|^#" "$REMOVE_LIST.old" | awk '{print $1}'); do
-            awk -v pkg="$pkg" '$1 == pkg { found=1 } END { exit !found }' "$REMOVE_LIST" 2>/dev/null && continue
+        restored_pkgs=$({
+            [ -f "$REMOVE_LIST" ] && cat "$REMOVE_LIST"
+            printf '\n##SAN_SPLIT##\n'
+            cat "$REMOVE_LIST.old"
+        } | awk '
+            $0 == "##SAN_SPLIT##" { second = 1; next }
+            !second { if ($0 !~ /^$|^#/) cur[$1] = 1; next }
+            !/^$|^#/ && !($1 in cur) { print $1 }
+        ')
+        for pkg in $restored_pkgs; do
             pm install-existing "$pkg" </dev/null >/dev/null 2>&1 || restore_success="false"
             pm enable "$pkg" </dev/null >/dev/null 2>&1 || restore_success="false"
         done
@@ -617,7 +669,6 @@ if [ -f "$PERSIST_DIR/raw_whiteouts.txt" ]; then
             ""|\#*) continue ;;
         esac
         whiteout_create "$line" > /dev/null || exit 1
-        ls "$MODULE_UPDATE_DIR$line" 2>/dev/null
     done < "$PERSIST_DIR/raw_whiteouts.txt"
 fi
 

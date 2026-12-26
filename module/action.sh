@@ -21,7 +21,7 @@ manual_download() {
 }
 
 download() {
-    PATH=/data/data/com.termux/files/usr/bin:/data/adb/magisk:/data/adb/magisk:$PATH
+    PATH=/data/data/com.termux/files/usr/bin:/data/adb/ap/bin:/data/adb/ksu/bin:/data/adb/magisk:$PATH
     for attempt in 1 2 3; do  # Try up to 3 times
         if command -v curl >/dev/null 2>&1; then
             timeout 10 curl -Ls "$1" && return 0
