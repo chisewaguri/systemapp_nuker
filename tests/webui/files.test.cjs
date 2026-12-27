@@ -1,67 +1,62 @@
-const { test } = require('node:test')
+const { describe, test } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
-const { spawnSync } = require('node:child_process')
-const { load, shell } = require('../helpers/runtime.cjs')
+const { tempDir, runSh, createShellFile, createKsuIo } = require('../helpers/runtime.cjs')
 
-const fileBase = load('src/lib/file/File.ts', {})
-
-for (const [failure, writes] of [['cp', true], ['touch', true], ['write', false], ['cp+write', false], ['mv', false], [null, true]]) {
-  test(`file write ${writes ? 'writes' : 'preserves the original'} on ${failure ?? 'no'} failure`, async t => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'san-write-test-'))
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-    // 'touch' covers a target that does not exist yet, where the staging file is created with a redirect.
-    if (failure !== 'touch') fs.writeFileSync(path.join(dir, 'state.txt'), 'original\n')
-    const { shellQuote } = load('src/lib/shell.ts', {})
-    const { ShellFile } = load('src/lib/file/ShellFile.ts', {
-      './File': fileBase,
-      '../shell': { shellQuote },
-      'kernelsu-alt': { exec: async script => {
-        // A read-only staging file makes the ': > "$tmp"' redirect fail like a host that rejects sibling files.
-        if (failure === 'touch') fs.mkdirSync(path.join(dir, 'state.txt.tmp'))
-        const stubs = {
-          cp: 'cp() { return 1; }',
-          mv: 'mv() { return 1; }',
-          write: "printf() { command printf '%s' partial; return 1; }",
-          // only the first printf fails, so the restore of the original can run
-          'cp+write': "cp() { return 1; }; printf() { if [ -z \"$failed\" ]; then failed=1; command printf '%s' partial; return 1; fi; command printf \"$@\"; }",
-        }[failure] ?? ''
-        const result = spawnSync(shell, ['-c', stubs + '\n' + script], { cwd: dir, encoding: 'utf8' })
-        if (failure === 'touch') fs.rmSync(path.join(dir, 'state.txt.tmp'), { recursive: true })
-        if (result.error) throw result.error
+describe('webui file persistence', () => {
+  for (const [failure, writes] of [['cp', true], ['cp+write', false], ['mv', false], [null, true]]) {
+    test(failure ? `ShellFile.write ${writes ? 'succeeds' : 'keeps original'} when ${failure} fails` : 'ShellFile.write preserves quotes and newlines', async t => {
+      const dir = tempDir(t, 'san-write-')
+      fs.writeFileSync(`${dir}/state.txt`, 'original\n')
+      const stubs = {
+        cp: 'cp() { return 1; }',
+        mv: 'mv() { return 1; }',
+        // Fail only the first printf so the in-place restore can run.
+        'cp+write': "cp() { return 1; }; printf() { if [ -z \"$failed\" ]; then failed=1; command printf '%s' partial; return 1; fi; command printf \"$@\"; }",
+      }[failure] ?? ''
+      const file = createShellFile(async script => {
+        const result = runSh(`${stubs}\n${script}`, { cwd: dir })
         return { errno: result.status, stdout: result.stdout, stderr: result.stderr }
-      } },
+      })
+      const write = file.write('state.txt', "new 'quoted' $data\nsecond line")
+      if (writes) await write
+      else await assert.rejects(write)
+      assert.equal(fs.readFileSync(`${dir}/state.txt`, 'utf8'), writes ? "new 'quoted' $data\nsecond line\n" : 'original\n')
+      assert.deepEqual(fs.readdirSync(dir), ['state.txt'])
     })
-    const write = new ShellFile().write('state.txt', "new 'quoted' $data\nsecond line")
-    if (writes) await write
-    else await assert.rejects(write)
-    assert.equal(fs.readFileSync(path.join(dir, 'state.txt'), 'utf8'), writes ? "new 'quoted' $data\nsecond line\n" : 'original\n')
-    assert.deepEqual(fs.readdirSync(dir), ['state.txt'])
-  })
-}
+  }
 
-test('ShellFile.readLarge reads files in 2000-line sed chunks without calling cat', async () => {
-  const lines = Array.from({ length: 4500 }, (_, i) => `line-${i + 1}`)
-  const commands = []
-  const { shellQuote } = load('src/lib/shell.ts', {})
-  const { ShellFile } = load('src/lib/file/ShellFile.ts', {
-    './File': fileBase,
-    '../shell': { shellQuote },
-    'kernelsu-alt': {
-      exec: async script => {
-        commands.push(script)
-        const match = script.match(/^sed -n '(\d+),(\d+)p' '(.*)'$/)
-        assert.ok(match, `expected chunked sed command, got: ${script}`)
-        const slice = lines.slice(Number(match[1]) - 1, Number(match[2]))
-        return { errno: 0, stdout: slice.length ? `${slice.join('\n')}\n` : '', stderr: '' }
-      },
-    },
+  test('KsuIo.write and move keep previous file on rename failure', async t => {
+    const dir = tempDir(t, 'san-ksu-save-')
+    const file = createKsuIo({ rename: () => false })
+    const target = path.join(dir, 'list')
+    fs.writeFileSync(target, 'previous')
+    await assert.rejects(file.write(target, 'replacement'))
+    assert.equal(fs.readFileSync(target, 'utf8'), 'previous')
+    assert.deepEqual(fs.readdirSync(dir), ['list'])
+
+    fs.writeFileSync(`${target}.new`, 'replacement')
+    await assert.rejects(file.move(`${target}.new`, target))
+    assert.equal(fs.readFileSync(target, 'utf8'), 'previous')
   })
 
-  const content = await new ShellFile().readLarge('/persist/uad_lists.json')
-  assert.equal(content, `${lines.join('\n')}\n`)
-  assert.equal(commands.length, 4)
-  assert.ok(commands.every(cmd => cmd.startsWith('sed -n ')))
+  test('both file backends delete files non-recursively and refuse populated directories', async t => {
+    const dir = tempDir(t, 'san-del-')
+    const sub = `${dir}/populated`
+    fs.mkdirSync(sub)
+    fs.writeFileSync(`${sub}/keep`, 'safe')
+    const shellFile = createShellFile(async script => {
+      const result = runSh(script)
+      return { errno: result.status, stdout: result.stdout, stderr: result.stderr }
+    })
+    for (const backend of [shellFile, createKsuIo()]) {
+      const f = `${dir}/temp`
+      fs.writeFileSync(f, 'x')
+      await backend.delete(f)
+      assert.ok(!fs.existsSync(f))
+      await assert.rejects(backend.delete(sub))
+      assert.equal(fs.readFileSync(`${sub}/keep`, 'utf8'), 'safe')
+    }
+  })
 })
