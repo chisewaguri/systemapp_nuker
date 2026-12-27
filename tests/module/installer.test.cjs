@@ -112,7 +112,7 @@ set_perm() { return 0; }
         const saved = fs.readFileSync(`${persist}/config.sh`, 'utf8')
         const { default: Config } = load('src/lib/Config.ts', {
           '../constant': { PERSIST_DIR: persist },
-          './File': { File: { read: async () => saved } },
+          './file': { file: { read: async () => saved } },
           '../data/config': configData,
           './utils': { isDev: () => false },
         })

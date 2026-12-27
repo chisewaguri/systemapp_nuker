@@ -6,6 +6,8 @@ const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const { root, load, shell } = require('../helpers/runtime.cjs')
 
+const fileBase = load('src/lib/file/File.ts', {})
+
 async function appsFixture(infos, extraPkgs = [], files = new Map([
   ['/persist/nuke_list.txt', 'com.pending  Pending'],
   ['/persist/nuke_list.txt.old', 'com.restore  Restore'],
@@ -14,12 +16,16 @@ async function appsFixture(infos, extraPkgs = [], files = new Map([
   const pkgs = ['com.pending', 'com.restore', 'com.installed', ...extraPkgs]
   const { default: AppList } = load('src/lib/AppList.ts', {
     'kernelsu-alt': {
-      listPackages: async () => pkgs,
       exec: async () => ({ errno: 0, stdout: pkgs.map(pkg => `package:${pkg}`).join('\n'), stderr: '' }),
-      getPackagesInfo: async () => infos ?? pkgs.map(packageName => ({ packageName, appLabel: packageName, isSystem: true })),
+      pm: {
+        support: true,
+        version: 1,
+        listPackages: async () => pkgs,
+        getPackagesInfo: async () => infos ?? pkgs.map(packageName => ({ packageName, appLabel: packageName, isSystem: true, uid: 10000, userId: 0 })),
+      },
     },
     '../constant': { PERSIST_DIR: '/persist' },
-    './File': { File: {
+    './file': { file: {
       readIfExists: async file => files.get(file) ?? '',
       write: async (file, data) => files.set(file, data),
     } },
@@ -76,7 +82,7 @@ test('app-list writes preserve a hidden app saved APK path when another app is s
 })
 
 test('partial and reordered host metadata preserves each package and searchable label', async () => {
-  const apps = await appsFixture([{ packageName: 'com.installed', appLabel: 'Installed', isSystem: true }])
+  const apps = await appsFixture([{ packageName: 'com.installed', appLabel: 'Installed', isSystem: true, uid: 10001, userId: 0 }])
   const all = [...apps.systemAppList, ...apps.nukedAppList]
   assert.equal(all.length, 3)
   assert.deepEqual(new Set(all.map(app => app.packageName)), new Set(['com.pending', 'com.restore', 'com.installed']))
@@ -86,22 +92,195 @@ test('partial and reordered host metadata preserves each package and searchable 
 
 test('app lists put pending apps first, then sort by app name', async () => {
   const apps = await appsFixture([
-    { packageName: 'com.restore', appLabel: 'Zebra', isSystem: true },
-    { packageName: 'com.installed', appLabel: 'mango', isSystem: true },
-    { packageName: 'com.a', appLabel: 'Weather 10', isSystem: true },
-    { packageName: 'com.z', appLabel: 'apple', isSystem: true },
-    { packageName: 'com.m', appLabel: 'Weather 9', isSystem: true },
+    { packageName: 'com.restore', appLabel: 'Zebra', isSystem: true, uid: 10001, userId: 0 },
+    { packageName: 'com.installed', appLabel: 'mango', isSystem: true, uid: 10002, userId: 0 },
+    { packageName: 'com.a', appLabel: 'Weather 10', isSystem: true, uid: 10003, userId: 0 },
+    { packageName: 'com.z', appLabel: 'apple', isSystem: true, uid: 10004, userId: 0 },
+    { packageName: 'com.m', appLabel: 'Weather 9', isSystem: true, uid: 10005, userId: 0 },
   ], ['com.a', 'com.z', 'com.m'])
   assert.deepEqual(apps.systemAppList.map(app => app.appLabel), ['Zebra', 'apple', 'mango', 'Weather 9', 'Weather 10'])
 })
 
+test('AppList prefers user 0 metadata, ignores PackageInfoError entries, and falls back to shell pm when unsupported', async () => {
+  const { parseNukeLine } = load('src/lib/nukeList.ts', {})
+
+  // Native pm with multi-user entries + error entry + malformed legacy empty entry
+  const nativeApps = await appsFixture([
+    { packageName: 'com.installed', appLabel: 'Work Profile', isSystem: true, uid: 1010050, userId: 10 },
+    { packageName: 'com.installed', appLabel: 'Primary User', isSystem: true, uid: 10050, userId: 0 },
+    { packageName: 'com.pending', error: 'not found' },
+    {},
+  ])
+  const installed = nativeApps.systemAppList.find(app => app.packageName === 'com.installed')
+  assert.equal(installed.appLabel, 'Primary User')
+  assert.equal(installed.uid, 10050)
+  const pending = nativeApps.nukedAppList.find(app => app.packageName === 'com.pending')
+  assert.equal(pending.appLabel, 'com.pending')
+  assert.equal(pending.uid, null)
+
+  // Unsupported host (Magisk / older KSU): pm.support === false and no globalThis.ksu.listPackages
+  let nativeListCalls = 0
+  let shellCommands = []
+  const { default: FallbackAppList } = load('src/lib/AppList.ts', {
+    'kernelsu-alt': {
+      exec: async cmd => {
+        shellCommands.push(cmd)
+        return { errno: 0, stdout: 'package:com.alpha\npackage:com.alpha\npackage:com.beta\n', stderr: '' }
+      },
+      pm: {
+        support: false,
+        version: 0,
+        listPackages: async () => { nativeListCalls++; return ['corrupted\nchunk'] },
+        getPackagesInfo: async () => { throw new Error('ksu.getPackagesInfo is not available.') },
+      },
+    },
+    '../constant': { PERSIST_DIR: '/persist' },
+    './file': { file: { readIfExists: async () => '', write: async () => {} } },
+    './utils': { isDev: () => false },
+    './nukeList': { parseNukeLine },
+    './uad': { loadUad: async () => ({ kind: 'none', count: 0, date: null }) },
+  })
+  const fallback = new FallbackAppList()
+  await fallback.waitForReady()
+  assert.equal(nativeListCalls, 0)
+  assert.deepEqual(shellCommands, ['pm list packages -s'])
+  assert.deepEqual(fallback.systemAppList.map(app => app.packageName), ['com.alpha', 'com.beta'])
+  assert.equal(fallback.systemAppList[0].uid, null)
+  assert.equal(fallback.systemAppList[0].versionName, null)
+
+  // Native pm.support === true but pm.listPackages returns corrupted multi-line chunks or rejects -> falls back to shell pm
+  shellCommands = []
+  const { default: BrokenNativeAppList } = load('src/lib/AppList.ts', {
+    'kernelsu-alt': {
+      exec: async cmd => {
+        shellCommands.push(cmd)
+        return { errno: 0, stdout: 'package:com.recovered\n', stderr: '' }
+      },
+      pm: {
+        support: true,
+        version: 1,
+        listPackages: async () => ['com.a\ncom.b'],
+        getPackagesInfo: async () => [{ packageName: 'com.recovered', appLabel: 'Recovered', isSystem: true, uid: 1000, userId: 0 }],
+      },
+    },
+    '../constant': { PERSIST_DIR: '/persist' },
+    './file': { file: { readIfExists: async () => '', write: async () => {} } },
+    './utils': { isDev: () => false },
+    './nukeList': { parseNukeLine },
+    './uad': { loadUad: async () => ({ kind: 'none', count: 0, date: null }) },
+  })
+  const recovered = new BrokenNativeAppList()
+  await recovered.waitForReady()
+  assert.deepEqual(shellCommands, ['pm list packages -s'])
+  assert.deepEqual(recovered.systemAppList.map(app => app.appLabel), ['Recovered'])
+})
+
+test('AppList does not hang with real kernelsu-alt when native pm throws and spawn is unavailable', async t => {
+  const { parseNukeLine } = load('src/lib/nukeList.ts', {})
+  const { pathToFileURL } = require('node:url')
+  const prevKsu = globalThis.ksu
+  const prevWindow = globalThis.window
+  t.after(() => {
+    if (prevKsu === undefined) delete globalThis.ksu
+    else globalThis.ksu = prevKsu
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+  })
+
+  const execCalls = []
+  const fakeWindow = {}
+  globalThis.window = fakeWindow
+  globalThis.ksu = {
+    pm: () => ({
+      version: () => 1,
+      listPackages: () => { throw new Error('native pm boom') },
+      getPackagesInfo: () => { throw new Error('native info boom') },
+    }),
+    spawn: () => { throw new Error('spawn unavailable') },
+    exec: (cmd, _opts, cb) => {
+      execCalls.push(cmd)
+      queueMicrotask(() => fakeWindow[cb]?.(0, 'package:com.fromshell\n', ''))
+    },
+  }
+
+  const ksuAltPath = path.join(root, 'node_modules/kernelsu-alt/dist/index.mjs')
+  const realKsuAlt = await import(`${pathToFileURL(ksuAltPath).href}?case=pm-hang-${Date.now()}`)
+  assert.equal(realKsuAlt.pm.support, true)
+
+  const { default: RealBridgeAppList } = load('src/lib/AppList.ts', {
+    'kernelsu-alt': realKsuAlt,
+    '../constant': { PERSIST_DIR: '/persist' },
+    './file': { file: { readIfExists: async () => '', write: async () => {} } },
+    './utils': { isDev: () => false },
+    './nukeList': { parseNukeLine },
+    './uad': { loadUad: async () => ({ kind: 'none', count: 0, date: null }) },
+  })
+
+  const apps = new RealBridgeAppList()
+  await Promise.race([
+    apps.waitForReady(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('AppList hung on pm.listPackages')), 2000)),
+  ])
+  assert.deepEqual(execCalls, ['pm list packages -s'])
+  assert.deepEqual(apps.systemAppList.map(app => app.packageName), ['com.fromshell'])
+})
+
+test('a slow older AppList refresh cannot overwrite a newer refresh', async () => {
+  const { parseNukeLine } = load('src/lib/nukeList.ts', {})
+  let call = 0
+  let releaseFirst
+  const firstGate = new Promise(resolve => { releaseFirst = resolve })
+  const { default: AppList } = load('src/lib/AppList.ts', {
+    'kernelsu-alt': {
+      exec: async () => ({ errno: 0, stdout: '', stderr: '' }),
+      pm: {
+        support: true,
+        version: 1,
+        listPackages: async () => {
+          const n = ++call
+          if (n === 1) {
+            await firstGate
+            return ['com.stale']
+          }
+          return ['com.fresh']
+        },
+        getPackagesInfo: async pkgs => pkgs.map(packageName => ({ packageName, appLabel: packageName, isSystem: true, uid: 1000, userId: 0 })),
+      },
+    },
+    '../constant': { PERSIST_DIR: '/persist' },
+    './file': { file: { readIfExists: async () => '', write: async () => {} } },
+    './utils': { isDev: () => false },
+    './nukeList': { parseNukeLine },
+    './uad': { loadUad: async () => ({ kind: 'none', count: 0, date: null }) },
+  })
+  const apps = new AppList()
+  const newer = apps.refresh()
+  await newer
+  releaseFirst()
+  await apps.waitForReady()
+  assert.deepEqual(apps.systemAppList.map(app => app.packageName), ['com.fresh'])
+})
+
 test('backup operations return failure when the host rejects execution', async () => {
+  let execCalls = 0
+  const exec = async () => { execCalls++; throw new Error('host unavailable') }
+  const shellModule = load('src/lib/shell.ts', {})
+  const { ShellFile } = load('src/lib/file/ShellFile.ts', {
+    'kernelsu-alt': { exec },
+    './File': fileBase,
+    '../shell': shellModule,
+  })
   const { Cli } = load('src/lib/Cli.ts', {
-    'kernelsu-alt': { exec: async () => { throw new Error('host unavailable') } },
-    './File': {}, './shell': { shellQuote: value => `'${value}'` }, 'i18next': {}, '../constant': { PERSIST_DIR: '/persist' },
+    'kernelsu-alt': { exec },
+    './file': { file: new ShellFile() },
+    './shell': shellModule,
+    i18next: {},
+    '../constant': { PERSIST_DIR: '/persist' },
   })
   assert.equal(await Cli.restore(true), false)
   assert.equal(await Cli.restore(false), false)
+  assert.equal(await Cli.needRestore(), 'error')
+  assert.equal(execCalls, 3)
 })
 
 test('native backup-dialog dismissal clears the parent open state', () => {
@@ -168,7 +347,7 @@ test('opening a link from a description never runs shell syntax in the url', asy
         return { errno: result.status, stdout: result.stdout, stderr: result.stderr }
       },
     },
-    './File': {}, './shell': load('src/lib/shell.ts', {}), 'i18next': {}, '../constant': { PERSIST_DIR: '/persist' },
+    './file': { file: {} }, './shell': load('src/lib/shell.ts', {}), 'i18next': {}, '../constant': { PERSIST_DIR: '/persist' },
   }, { setTimeout: fn => fn(), window: { open: () => {} } })
   const url = `https://example.org/a?x=1&y=$(touch ${marker})\`touch ${marker}\`;touch ${marker}`
   Cli.openLink(url)
@@ -181,14 +360,14 @@ test('opening a link from a description never runs shell syntax in the url', asy
 test('icon cache saves at nuke time and serves only data image urls back', async () => {
   const files = new Map()
   const fetched = []
+  let createdDir = null
   const { saveIcons, savedIcon } = load('src/lib/iconCache.ts', {
-    'kernelsu-alt': { exec: async () => ({ errno: 0, stdout: '', stderr: '' }) },
     '../constant': { PERSIST_DIR: '/persist' },
-    './File': { File: {
+    './file': { file: {
+      createDirectory: async dir => { createdDir = dir },
       write: async (f, data) => { files.set(f, data) },
       readIfExists: async f => files.get(f) ?? '',
     } },
-    './shell': { shellQuote: value => `'${value}'` },
   }, {
     fetch: async url => { fetched.push(url); return url.endsWith('com.gone') ? { ok: false } : { ok: true, blob: async () => 'blob' } },
     createImageBitmap: async () => 'bitmap',
@@ -197,6 +376,7 @@ test('icon cache saves at nuke time and serves only data image urls back', async
   })
 
   await saveIcons(['com.yt', 'com.gone'])
+  assert.equal(createdDir, '/persist/icons')
   assert.deepEqual(fetched, ['ksu://icon/com.yt', 'ksu://icon/com.gone'])
   assert.deepEqual([...files.keys()], ['/persist/icons/com.yt'])
   assert.equal(await savedIcon('com.yt'), 'data:image/png;base64,AAAA')
@@ -206,11 +386,35 @@ test('icon cache saves at nuke time and serves only data image urls back', async
   assert.equal(await savedIcon('com.bad'), null)
 })
 
+test('icon cache aborts without fetching or encoding when createDirectory fails', async () => {
+  let fetched = 0
+  let wrote = 0
+  let canvasCreated = 0
+  const { saveIcons } = load('src/lib/iconCache.ts', {
+    '../constant': { PERSIST_DIR: '/persist' },
+    './file': { file: {
+      createDirectory: async () => { throw new Error('mkdir failed') },
+      write: async () => { wrote++ },
+      readIfExists: async () => '',
+    } },
+  }, {
+    fetch: async () => { fetched++; return { ok: true, blob: async () => 'blob' } },
+    createImageBitmap: async () => 'bitmap',
+    document: { createElement: () => { canvasCreated++; return { getContext: () => ({ drawImage: () => {} }), toDataURL: () => 'data:image/png;base64,AAAA' } } },
+    Image: class { decode() { return Promise.reject(new Error('unused')) } },
+  })
+
+  await saveIcons(['com.a', 'com.b'])
+  assert.equal(fetched, 0)
+  assert.equal(canvasCreated, 0)
+  assert.equal(wrote, 0)
+})
+
 test('late-load detection distinguishes normal boot from a failed query', async () => {
   for (const [errno, stdout, expected] of [[0, 'late_load: true', true], [0, 'late_load: false', false], [0, '', false], [1, '', null]]) {
     const { Cli } = load('src/lib/Cli.ts', {
       'kernelsu-alt': { exec: async () => ({ errno, stdout, stderr: '' }) },
-      './File': {}, './shell': {}, 'i18next': {}, '../constant': {},
+      './file': { file: {} }, './shell': {}, 'i18next': {}, '../constant': {},
     })
     if (expected === null) await assert.rejects(Cli.isLateLoaded(), /Could not read/)
     else assert.equal(await Cli.isLateLoaded(), expected)
@@ -228,7 +432,7 @@ test('nuke keeps its last output on disk and still reports stderr', async t => {
         const result = spawnSync(shell, ['-c', stub + script], { encoding: 'utf8' })
         return { errno: result.status, stdout: result.stdout, stderr: result.stderr }
       } },
-      './File': {}, './shell': load('src/lib/shell.ts', {}), i18next: { t: (key, args) => args?.stderr ?? key },
+      './file': { file: {} }, './shell': load('src/lib/shell.ts', {}), i18next: { t: (key, args) => args?.stderr ?? key },
       '../constant': { PERSIST_DIR: persistDir, MOD_DIR: '/mod' },
     })
     const ok = await Cli.nuke((message, success) => shown.push([message, success]))
@@ -259,7 +463,7 @@ test('overlapping nukes keep their own output', async t => {
         child.stderr.on('data', data => { stderr += data })
         child.on('close', errno => resolve({ errno, stdout, stderr }))
       }) },
-      './File': {}, './shell': load('src/lib/shell.ts', {}), i18next: { t: key => key },
+      './file': { file: {} }, './shell': load('src/lib/shell.ts', {}), i18next: { t: key => key },
       '../constant': { PERSIST_DIR: dir, MOD_DIR: '/mod' },
     })
     let out
@@ -292,7 +496,7 @@ test('config export reports write errors and import deduplicates with one list r
   const { NukeConfig } = load('src/lib/NukeConfig.ts', {
     i18next: { t: (key, args) => (args ? `${key}:${JSON.stringify(args)}` : key) },
     '../constant': { MOD_ID: 'system_app_nuker', NUKE_CONFIG_VERSION: 2 },
-    './File': { File: { write: async () => { if (writesFail) throw new Error('disk full') } } },
+    './file': { file: { write: async () => { if (writesFail) throw new Error('disk full') } } },
     './AppList': {},
     './Cli': { Cli: { nuke: async () => true } },
     './mutationLock': load('src/lib/mutationLock.ts', {}),
