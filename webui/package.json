@@ -14,7 +14,7 @@
     "@material/web": "^2.5.0",
     "@tailwindcss/vite": "^4.3.3",
     "i18next": "^26.4.0",
-    "kernelsu-alt": "^3.1.2",
+    "kernelsu-alt": "^3.3.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-i18next": "^17.0.12",

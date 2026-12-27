@@ -22,8 +22,8 @@ importers:
         specifier: ^26.4.0
         version: 26.4.0(typescript@6.0.3)
       kernelsu-alt:
-        specifier: ^3.1.2
-        version: 3.1.2
+        specifier: ^3.3.0
+        version: 3.3.0
       react:
         specifier: ^19.2.8
         version: 19.2.8
@@ -1019,8 +1019,8 @@ packages:
     engines: {node: '>=6'}
     hasBin: true
 
-  kernelsu-alt@3.1.2:
-    resolution: {integrity: sha512-Hn3nZmwRW9ab6O6+Vd7g/SOtKQBplb3wXCSYS4LUWNmwgKaAT+LlAZhtgb+ORRtSNrKc8fsLFkaBDqLEVUUBSg==}
+  kernelsu-alt@3.3.0:
+    resolution: {integrity: sha512-phZo0adh1PL3j5U+BP74wobxG28O47AIPIF9RK48qdgETHsuTL0ZQfZH0e07SgLajYRzD4uuFyzaUvhNHbhViw==}
 
   keyv@4.5.4:
     resolution: {integrity: sha512-oxVHkHR/EJf2CNXnWxRLW6mg7JyCCUcG0DtEGmL2ctUo1PNTin1PUil+r/+4r5MpVgC/fn1kjsx7mjSujKqIpw==}
@@ -2361,7 +2361,7 @@ snapshots:
 
   json5@2.2.3: {}
 
-  kernelsu-alt@3.1.2: {}
+  kernelsu-alt@3.3.0: {}
 
   keyv@4.5.4:
     dependencies:

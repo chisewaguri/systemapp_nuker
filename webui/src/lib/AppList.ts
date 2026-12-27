@@ -1,6 +1,6 @@
-import { exec, listPackages, getPackagesInfo, type PackagesInfo } from 'kernelsu-alt'
+import { exec, pm, type PackageInfoPerUid, type PackagesInfo } from 'kernelsu-alt'
 import { PERSIST_DIR } from '../constant'
-import { File } from './File'
+import { file } from './file'
 import { isDev } from './utils'
 import { parseNukeLine } from './nukeList'
 import { loadUad } from './uad'
@@ -28,12 +28,48 @@ function parseNuking(content: string): NukeInfo[] {
     })
 }
 
-// kernelsu-alt's pm fallback treats each stdout chunk as one package name.
+function isPackageInfo(entry: unknown): entry is PackageInfoPerUid {
+  if (typeof entry !== 'object' || entry === null || 'error' in entry) return false
+  const candidate = entry as { packageName?: unknown }
+  return typeof candidate.packageName === 'string' && candidate.packageName.length > 0
+}
+
+interface KsuPackageBridge {
+  pm?: () => { listPackages: (type: string) => string }
+  listPackages?: (type: string) => string
+}
+
+function validPackageList(pkgs: unknown): string[] | null {
+  if (!Array.isArray(pkgs)) return null
+  if (!pkgs.every(pkg => typeof pkg === 'string' && pkg.length > 0 && !pkg.includes('\n'))) return null
+  return [...new Set(pkgs)]
+}
+
+// kernelsu-alt's pm.listPackages falls back to spawn(), which emits host errors before its
+// listener is attached (hanging forever) and splits stdout chunks instead of lines.
 async function listSystemPackages(): Promise<string[]> {
-  if (typeof (globalThis as { ksu?: { listPackages?: unknown } }).ksu?.listPackages === 'function') return listPackages('system')
+  const ksu = (globalThis as { ksu?: KsuPackageBridge }).ksu
+  if (typeof ksu?.pm === 'function') {
+    try {
+      const valid = validPackageList(JSON.parse(ksu.pm().listPackages('system')))
+      if (valid) return valid
+    } catch { /* fall through to legacy or shell pm */ }
+  }
+  if (typeof ksu?.listPackages === 'function') {
+    try {
+      const valid = validPackageList(JSON.parse(ksu.listPackages('system')))
+      if (valid) return valid
+    } catch { /* fall through to shell pm */ }
+  }
+  if (!ksu && pm.support) {
+    try {
+      const valid = validPackageList(await pm.listPackages('system'))
+      if (valid) return valid
+    } catch { /* fall back to shell pm */ }
+  }
   const { errno, stdout, stderr } = await exec('pm list packages -s')
   if (errno !== 0) throw new Error(`pm list packages failed (${errno}): ${stderr}`)
-  return stdout.split('\n').map(line => line.trim().replace(/^package:/, '')).filter(Boolean)
+  return [...new Set(stdout.split('\n').map(line => line.trim().replace(/^package:/, '')).filter(Boolean))]
 }
 
 const labelCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
@@ -49,6 +85,7 @@ export default class AppList {
   #nuking: NukeInfo[] = []
   #savedNuking: NukeInfo[] = []
   #writable = false
+  #refreshSeq = 0
   #ready: Promise<void>
 
   readonly #nukeListPath = `${PERSIST_DIR}/nuke_list.txt`
@@ -63,26 +100,30 @@ export default class AppList {
   }
 
   async #refresh() {
+    const seq = ++this.#refreshSeq
     const previousApps = this.#apps
     const previousNuking = this.#nuking.map(app => ({ ...app }))
     this.#writable = false
     try {
+      let apps: AppInfo[]
+      let oldNukeList = ''
+      let currentNukeList = ''
       if (isDev()) {
-        this.#apps = await this.#getSystemAppList()
-        this.#applyNukedAppList('')
-        this.#applyNukePendingList('')
+        apps = await this.#getSystemAppList()
       } else {
-        const [apps, oldNukeList, currentNukeList] = await Promise.all([
+        ;[apps, oldNukeList, currentNukeList] = await Promise.all([
           this.#getSystemAppList(),
-          File.readIfExists(`${this.#nukeListPath}.old`),
-          File.readIfExists(this.#nukeListPath),
+          file.readIfExists(`${this.#nukeListPath}.old`),
+          file.readIfExists(this.#nukeListPath),
         ])
-        this.#apps = apps
-        this.#applyNukedAppList(oldNukeList)
-        this.#applyNukePendingList(currentNukeList)
       }
+      if (seq !== this.#refreshSeq) return
+      this.#apps = apps
+      this.#applyNukedAppList(oldNukeList)
+      this.#applyNukePendingList(currentNukeList)
       this.#writable = true
     } catch (error) {
+      if (seq !== this.#refreshSeq) return
       this.#apps = previousApps
       this.#nuking = previousNuking
       this.#updatePending()
@@ -107,21 +148,25 @@ export default class AppList {
 
     const pkgs = await listSystemPackages()
 
-    let infos: PackagesInfo[]
-    try {
-      infos = await getPackagesInfo(pkgs) as PackagesInfo[]
-    } catch {
-      infos = pkgs.map((pkg: string) => ({
-        packageName: pkg,
-        versionName: '',
-        versionCode: 0,
-        appLabel: pkg,
-        isSystem: true,
-        uid: 0,
-      }))
+    let infos: unknown[] = []
+    if (pkgs.length > 0) {
+      try {
+        const raw = await pm.getPackagesInfo(pkgs)
+        if (Array.isArray(raw)) infos = raw
+      } catch {
+        infos = []
+      }
     }
 
-    const infoByPackage = new Map(infos.map(info => [info.packageName, info]))
+    const infoByPackage = new Map<string, PackageInfoPerUid>()
+    for (const result of infos) {
+      if (!isPackageInfo(result)) continue
+      const previous = infoByPackage.get(result.packageName)
+      if (!previous || (previous.userId !== 0 && result.userId === 0)) {
+        infoByPackage.set(result.packageName, result)
+      }
+    }
+
     return pkgs.map((packageName: string) => {
       const info = infoByPackage.get(packageName)
       return {
@@ -130,7 +175,7 @@ export default class AppList {
         versionName: info?.versionName ?? null,
         versionCode: info?.versionCode ?? null,
         uid: info?.uid ?? null,
-        isSystem: true,
+        isSystem: info?.isSystem ?? true,
         nuked: false,
         pending: false,
       }
@@ -306,7 +351,7 @@ export default class AppList {
     try {
       // keep the saved path for apps already nuked (pm cant see them once
       // hidden, so keep it or it gets lost on rewrite)
-      current = await File.readIfExists(`${this.#nukeListPath}`)
+      current = await file.readIfExists(`${this.#nukeListPath}`)
       previous = parseNuking(current)
     } catch {
       this.#nuking = previous
@@ -324,7 +369,7 @@ export default class AppList {
       }
 
       const lines = this.#nuking.map(n => `${n.packageName} ${pathOf.get(n.packageName) ?? ''} ${n.appLabel.replace(/\n/g, ' ')}`)
-      await File.write(`${this.#nukeListPath}`, lines.join('\n'))
+      await file.write(`${this.#nukeListPath}`, lines.join('\n'))
       this.#savedNuking = this.#nuking.map(app => ({ ...app }))
       return true
     } catch {
