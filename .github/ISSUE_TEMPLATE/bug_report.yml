@@ -1,0 +1,36 @@
+name: Bug report
+description: Report something that is broken
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Explain what you did, what happened, and what you expected.
+    validations:
+      required: true
+
+  - type: input
+    id: setup
+    attributes:
+      label: Setup
+      description: Device, Android version, root manager, and module version.
+      placeholder: Pixel 8, Android 15, KernelSU v3.3.1 + mountify, SAN v2.2.6
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Hide apps mode
+      options:
+        - Whiteout + uninstall
+        - Whiteout only
+        - Uninstall only
+        - Not sure
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Attach screenshots or `/data/adb/system_app_nuker/last-nuke.log` if applying changes failed.

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Telegram group
+    url: https://t.me/systemapp_nuker
+    about: Questions, support, and general discussion.
+  - name: UAD-ng app list
+    url: https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/issues
+    about: Request or fix app descriptions and removal levels.
